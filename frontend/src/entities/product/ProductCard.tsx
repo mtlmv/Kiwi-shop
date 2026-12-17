@@ -1,0 +1,10 @@
+import {imagePosition} from './image-framing';
+import { Icon } from '../../shared/ui/Icon';
+import type { Product } from './types';
+import { artwork } from '../../shared/ui/artwork';
+import heartIcon from '../../shared/assets/heart.png';
+import { Quantity } from '../../shared/ui/Quantity';
+export function ProductCard({product:p,qty,favorite,removed,onFavorite,onChange,onUndo,onOpen,inCart=false,onCart,pending=false}:{product:Product;qty:number;favorite:boolean;removed:boolean;onFavorite:()=>void;onChange:(n:number)=>void;pending?:boolean;inCart?:boolean;onCart?:()=>void;onOpen?:()=>void;onUndo:()=>void}) {
+ const v=p.variants[0];
+ return <article className={'card '+(removed?'remove-state':'')}><div className={'photo '+p.tone} onClick={onOpen}>{p.imageUrl?<img className="product-photo" style={{objectPosition:imagePosition(p.imageUrl)}} src={p.imageUrl} alt={p.name} loading="lazy" decoding="async"/>:<div dangerouslySetInnerHTML={{__html:artwork[p.type]||artwork.bag}}/>}<button className={'favorite '+(favorite?'on':'')} aria-label="В избранное" aria-pressed={favorite} onClick={e=>{e.stopPropagation();onFavorite();}}>{favorite?<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-9-5.8-9-12a5 5 0 0 1 9-3 5 5 0 0 1 9 3c0 6.2-9 12-9 12Z" fill="#A8C94A" stroke="#A8C94A" strokeWidth="1.5"/></svg>:<img src={heartIcon} alt=""/>}</button></div><div className="product-info"><div className="tag">{p.label}</div><h3 className="product-title"><button className="product-open" onClick={onOpen}>{p.name}</button></h3><div className="product-bottom"><span className="price">{(v.price/100).toLocaleString('ru-RU')} ₽</span>{removed?<button className="undo-btn" onClick={onUndo}>Вернуть</button>:qty&&inCart?<Quantity value={qty} max={v.available} onChange={onChange}/>:<button className={'add '+(qty?'is-added':'')} disabled={pending||(!qty&&!v.available)} aria-label={qty?'В корзине':'Добавить в корзину'} onClick={()=>qty?onCart?.():onChange(1)}>{pending?<span className="button-spinner"/>:<Icon name={qty?'check':'cart'}/>}</button>}</div></div></article>;
+}

@@ -1,0 +1,94 @@
+/* The shell stays close to the page color; depth, not an outline, defines its edge. */
+.bottom-nav {
+  width: min(calc(100% - 54px), 375px);
+  height: 66px;
+  padding: 6px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border: 0;
+  border-radius: 40px;
+  background: rgba(224, 226, 220, .88);
+  box-shadow: 0 11px 28px rgba(37, 45, 28, .18), inset 0 2px 4px rgba(255,255,255,.82), inset 0 -3px 7px rgba(103,112,92,.10);
+  backdrop-filter: blur(20px) saturate(130%);
+  -webkit-backdrop-filter: blur(20px) saturate(130%);
+  touch-action: none;
+}
+.bottom-nav .nav-indicator {
+  left: 6px;
+  top: 6px;
+  bottom: 6px;
+  width: calc((100% - 12px) / 3);
+  border: 0;
+  border-radius: 34px;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: transform .6s cubic-bezier(.22, 1, .32, 1);
+  pointer-events: none;
+}
+.nav-indicator::before,
+.nav-indicator::after { display: none; }
+.nav-lens {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: rgba(247,249,244,.9);
+  box-shadow: 0 2px 9px rgba(67,78,56,.19), inset 0 1px 3px rgba(255,255,255,.92), inset 0 -2px 5px rgba(104,120,88,.12);
+  backdrop-filter: blur(12px) saturate(145%);
+  -webkit-backdrop-filter: blur(12px) saturate(145%);
+  transition: border-radius .5s ease;
+}
+.bottom-nav.dragging .nav-indicator { transition: transform .08s linear; }
+.bottom-nav.dragging .nav-lens { transform: scaleX(1.08); border-radius: 42% 46% 46% 42%; }
+.bottom-nav .nav-item {
+  z-index: 1;
+  color: #44483e;
+  transition: color .45s ease, transform .55s cubic-bezier(.22,1,.32,1);
+}
+.bottom-nav .nav-item.active { color: #253900; transform: scale(1.035)!important; }
+.bottom-nav .nav-icon img { filter: brightness(0) opacity(.68); }
+.bottom-nav .nav-item.active .nav-icon img { filter: brightness(0) saturate(100%) invert(20%) sepia(24%) saturate(1887%) hue-rotate(43deg) brightness(88%); }
+.bottom-nav .nav-count { top: 1px; right: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .bottom-nav .nav-indicator,
+  .bottom-nav .nav-item,
+  .nav-lens { transition: none!important; animation: none!important; }
+}
+
+.bottom-nav .nav-lens,
+.bottom-nav.dragging .nav-lens { transform: none; border-radius: 34px; }
+.bottom-nav .nav-item.active,
+.bottom-nav.dragging .nav-item.active { transform: none!important; }
+.bottom-nav .nav-item.active .nav-icon { transform: none; }
+.bottom-nav .nav-icon { position: relative; }
+.bottom-nav .nav-icon .nav-count { top: -6px; right: -9px; width: 17px; height: 17px; font-size: 10px; }
+.search > img { width: 18px; height: 18px; object-fit: contain; flex: none; }
+
+/* Flat shell: no bright inset highlight along its upper edge. */
+.bottom-nav { background: #e3e5df; box-shadow: 0 5px 14px rgba(37,45,28,.12); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.bottom-nav .nav-lens { background: #f5f6f2; box-shadow: 0 2px 6px rgba(67,78,56,.14); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.bottom-nav .nav-indicator { transition: transform .48s cubic-bezier(.22,.75,.25,1); }
+.bottom-nav.dragging .nav-indicator { transition: none; }
+
+/* Keep touch feedback and long presses inside the navigation interaction. */
+.bottom-nav,
+.bottom-nav * {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.bottom-nav img { -webkit-user-drag: none; pointer-events: none; }
+.bottom-nav .nav-item {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+}
+.bottom-nav .nav-item:active,
+.bottom-nav .nav-item:focus,
+.bottom-nav .nav-item:hover { background: transparent; }
+.bottom-nav .nav-item::before,
+.bottom-nav .nav-item::after { display: none; }
+.bottom-nav .nav-item:focus:not(:focus-visible) { outline: none; }

@@ -1,0 +1,55 @@
+package shop.kiwi.telegram;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import shop.kiwi.telegram.AdminCatalogService;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+
+import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.IIOImage;
+import java.awt.*;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.util.UUID;
+
+@Service
+public class AdminPhotoService {
+  private final TelegramBotClient bot;
+  private final AdminCatalogService catalog;
+  private final S3Storage storage;
+  public AdminPhotoService(TelegramBotClient bot, AdminCatalogService catalog,S3Storage storage) {
+    this.bot=bot;this.catalog=catalog;this.storage=storage;
+  }
+  public void addPhoto(long productId,String fileId) {
+    if(catalog.get(productId)==null)throw new IllegalArgumentException("Product not found");
+    byte[] source=bot.downloadFile(fileId);
+    if(source.length>20_000_000)throw new IllegalArgumentException("Photo too large");
+    try {
+      BufferedImage image=ImageIO.read(new java.io.ByteArrayInputStream(source));
+      if(image==null)throw new IllegalArgumentException("Invalid image");
+      String prefix="products/"+productId+"/"+UUID.randomUUID();
+      String original=prefix+"-large.jpg",card=prefix+"-card.jpg",thumb=prefix+"-thumb.jpg";
+      storage.put(original,jpeg(image,1200));
+      storage.put(card,jpeg(image,480));
+      storage.put(thumb,jpeg(image,96));
+      catalog.addPhoto(productId,fileId,original,card,thumb);
+    } catch (Exception ex) {throw new IllegalStateException("Photo upload failed");}
+  }
+  private byte[] jpeg(BufferedImage source,int max) throws Exception {
+    double ratio=Math.min(1.0,(double)max/Math.max(source.getWidth(),source.getHeight()));
+    int w=Math.max(1,(int)Math.round(source.getWidth()*ratio)),h=Math.max(1,(int)Math.round(source.getHeight()*ratio));
+    BufferedImage out=new BufferedImage(w,h,BufferedImage.TYPE_INT_RGB);
+    Graphics2D g=out.createGraphics();g.setColor(Color.WHITE);g.fillRect(0,0,w,h);g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BICUBIC);g.drawImage(source,0,0,w,h,null);g.dispose();
+    var writer=ImageIO.getImageWritersByFormatName("jpeg").next();
+    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+    try(var stream=ImageIO.createImageOutputStream(bytes)){writer.setOutput(stream);ImageWriteParam params=writer.getDefaultWriteParam();params.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);params.setCompressionQuality(0.82f);writer.write(null,new IIOImage(out,null,null),params);}finally{writer.dispose();}
+    return bytes.toByteArray();
+  }
+}

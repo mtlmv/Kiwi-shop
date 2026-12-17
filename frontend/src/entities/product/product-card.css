@@ -1,0 +1,21 @@
+/* Approved Kiwi photo template: applies to existing and future catalog images. */
+.photo { display: flex; align-items: center; justify-content: center; }
+.photo .product-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center center;
+  display: block;
+}
+.photo .favorite { z-index: 1; }
+
+/* Extend the image area downwards and frame it with the card's white surface. */
+.card .photo {
+  height: auto;
+  aspect-ratio: 1 / 1;
+  border: 4px solid var(--white);
+  border-bottom-width: 3px;
+  border-radius: 11px 11px 0 0;
+}
