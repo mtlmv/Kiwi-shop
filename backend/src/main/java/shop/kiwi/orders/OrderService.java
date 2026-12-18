@@ -1,0 +1,64 @@
+package shop.kiwi.orders;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import java.util.*;
+
+@Service
+public class OrderService {
+ private final shop.kiwi.inventory.InventoryService inventory;
+ private final JdbcTemplate db;
+ @org.springframework.beans.factory.annotation.Value("${kiwi.reservation-minutes:30}") private int reservationMinutes=30;
+ public OrderService(JdbcTemplate db,shop.kiwi.inventory.InventoryService inventory){this.db=db;this.inventory=inventory;}
+ @Transactional public Map<String,Object> create(long user,UUID key){
+  db.queryForObject("SELECT id FROM users WHERE id=? FOR UPDATE",Long.class,user);
+  var existing=db.queryForList("SELECT * FROM orders WHERE user_id=? AND idempotency_key=?",user,key);
+  if(!existing.isEmpty())return existing.getFirst();
+  db.update("INSERT INTO carts(user_id) VALUES (?) ON CONFLICT DO NOTHING",user);
+  db.queryForObject("SELECT user_id FROM carts WHERE user_id=? FOR UPDATE",Long.class,user);
+  if(!db.queryForList("SELECT id FROM orders WHERE user_id=? AND status='NEW'",user).isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT,"An active request already exists");
+  var items=db.queryForList("SELECT v.*,p.name,p.status,c.quantity FROM cart_items c JOIN product_variants v ON v.id=c.variant_id JOIN products p ON p.id=v.product_id WHERE c.user_id=? ORDER BY v.id FOR UPDATE OF v",user);
+  if(items.isEmpty()||items.size()>100)throw new ResponseStatusException(HttpStatus.CONFLICT,"Invalid cart");
+  long total=0;
+  for(var item:items){int qty=((Number)item.get("quantity")).intValue();if(!Boolean.TRUE.equals(item.get("active"))||!"PUBLISHED".equals(item.get("status"))||((Number)item.get("on_hand")).intValue()-((Number)item.get("reserved")).intValue()<qty)throw new ResponseStatusException(HttpStatus.CONFLICT,"Insufficient stock");total=Math.addExact(total,Math.multiplyExact(((Number)item.get("price")).longValue(),qty));}
+  UUID id=UUID.randomUUID();
+  db.update("INSERT INTO orders(id,user_id,total,idempotency_key,expires_at) VALUES (?,?,?,?,now()+make_interval(mins => ?))",id,user,total,key,Math.max(1,Math.min(1440,reservationMinutes)));
+  for(var item:items){long variant=((Number)item.get("id")).longValue();int qty=((Number)item.get("quantity")).intValue();
+   inventory.reserve(variant,qty);
+   db.update("INSERT INTO order_items(order_id,variant_id,name,sku,color,unit_price,quantity) VALUES (?,?,?,?,?,?,?)",id,variant,item.get("name"),item.get("sku"),item.get("color"),item.get("price"),qty);
+   db.update("INSERT INTO stock_movements(variant_id,order_id,on_hand_delta,reserved_delta,reason) VALUES (?,?,0,?,'ORDER_RESERVE')",variant,id,qty);
+  }
+  db.update("INSERT INTO order_events(order_id,to_status) VALUES (?,'NEW')",id);
+  db.update("INSERT INTO notification_outbox(order_id,event_type,recipient,payload) SELECT ?,'NEW_ORDER',telegram_id,jsonb_build_object('text',?::text) FROM staff WHERE active",id,"Новая заявка "+id);
+  db.update("DELETE FROM cart_items WHERE user_id=?",user);
+  return db.queryForMap("SELECT * FROM orders WHERE id=?",id);
+ }
+ @Transactional public void transition(UUID id,String action,long actor){
+  if(!Boolean.TRUE.equals(db.query("SELECT active FROM staff WHERE telegram_id=?",r->r.next()&&r.getBoolean(1),actor)))throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+  var order=db.queryForMap("SELECT * FROM orders WHERE id=? FOR UPDATE",id);String old=(String)order.get("status");
+  if(old.equals("NEW")&&((java.sql.Timestamp)order.get("expires_at")).toInstant().isBefore(java.time.Instant.now()))throw new ResponseStatusException(HttpStatus.CONFLICT,"Request has expired");
+  if(action.equals("extend")&&old.equals("NEW")){db.update("UPDATE orders SET expires_at=greatest(expires_at,now())+make_interval(mins => ?) WHERE id=?",Math.max(1,Math.min(1440,reservationMinutes)),id);return;}
+  String next=switch(action){case "confirm"->"CONFIRMED";case "complete"->"COMPLETED";case "cancel"->"CANCELLED";default->throw new ResponseStatusException(HttpStatus.BAD_REQUEST);};
+  if(old.equals(next))return;
+  if((next.equals("CONFIRMED")&&!old.equals("NEW"))||(!next.equals("CONFIRMED")&&!Set.of("NEW","CONFIRMED").contains(old)))throw new ResponseStatusException(HttpStatus.CONFLICT);
+  if(!next.equals("CONFIRMED"))finish(id,next,actor,old);
+  else {db.update("UPDATE orders SET status=? WHERE id=?",next,id);db.update("INSERT INTO order_events(order_id,from_status,to_status,actor_telegram_id) VALUES (?,?,?,?)",id,old,next,actor);}
+ }
+ private void finish(UUID id,String next,Long actor,String old){
+  var rows=db.queryForList("SELECT v.id,i.quantity FROM order_items i JOIN product_variants v ON v.id=i.variant_id WHERE i.order_id=? ORDER BY v.id FOR UPDATE OF v",id);
+  for(var row:rows){long variant=((Number)row.get("id")).longValue();int qty=((Number)row.get("quantity")).intValue(),sold=next.equals("COMPLETED")?qty:0;
+   if(sold>0)inventory.complete(variant,qty);else inventory.release(variant,qty);
+   db.update("INSERT INTO stock_movements(variant_id,order_id,on_hand_delta,reserved_delta,reason,actor_telegram_id) VALUES (?,?,?,?,?,?)",variant,id,-sold,-qty,next,actor);
+  }
+  db.update("UPDATE orders SET status=? WHERE id=?",next,id);
+  db.update("INSERT INTO order_events(order_id,from_status,to_status,actor_telegram_id) VALUES (?,?,?,?)",id,old,next,actor);
+ }
+ @Transactional public void expire(){
+  var ids=db.query("SELECT id FROM orders WHERE status='NEW' AND expires_at<now() ORDER BY id LIMIT 50 FOR UPDATE SKIP LOCKED",(r,n)->r.getObject(1,UUID.class));
+  for(UUID id:ids)finish(id,"EXPIRED",null,"NEW");
+ }
+ public List<Map<String,Object>> list(long user){return db.queryForList("SELECT id,number,status,total,expires_at,created_at FROM orders WHERE user_id=? ORDER BY created_at DESC LIMIT 100",user);}
+}

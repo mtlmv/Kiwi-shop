@@ -1,3 +1,4 @@
+import {useTelegramBack} from '../shared/telegram/useBack';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 
@@ -23,6 +24,7 @@ export function ProductSheet({children,onClose,name}:{children:(close:()=>void)=
   return()=>{el?.removeEventListener('touchstart',start);el?.removeEventListener('touchmove',move);viewport?.removeEventListener('resize',resize);viewport?.removeEventListener('scroll',resize);window.removeEventListener('resize',resize);app?.offEvent?.('viewportChanged',resize);body.style.cssText=oldBody;html.style.overscrollBehavior=oldOverscroll;window.scrollTo(0,scrollY);};
  },[]);
 
+ useTelegramBack(true,20,()=>{if(!document.querySelector('.full-gallery'))close();});
  function close(){if(closing)return;setClosing(true);setDragging(false);setOffset((sheet.current?.clientHeight||window.innerHeight)+40);timer.current=setTimeout(()=>closeRef.current(),260);}
  useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!document.querySelector('.full-gallery'))close();};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);});
  return createPortal(<div ref={overlay} className="product-overlay" onClick={close} style={{backgroundColor:`rgba(0,0,0,${Math.max(.06,.47-offset/window.innerHeight*.4)})`}}><div ref={sheet} className={'product-sheet-shell'+(dragging?' sheet-dragging':'')+(closing?' sheet-closing':'')} style={{transform:`translate3d(0,${offset}px,0)`}} onClick={e=>e.stopPropagation()}><button type="button" className="sheet-drag-handle" aria-label={`Закрыть ${name}: потяните вниз или нажмите`} onPointerDown={e=>{if(closing)return;gesture.current={y:e.clientY,time:performance.now()};e.currentTarget.setPointerCapture(e.pointerId);setDragging(true);}} onPointerMove={e=>{if(gesture.current)setOffset(Math.max(0,e.clientY-gesture.current.y));}} onPointerUp={e=>{const g=gesture.current;gesture.current=null;setDragging(false);if(!g)return;const distance=Math.max(0,e.clientY-g.y),speed=distance/Math.max(1,performance.now()-g.time);if(distance>100||(distance>35&&speed>.65))close();else setOffset(0);}} onPointerCancel={()=>{gesture.current=null;setDragging(false);setOffset(0);}} onClick={e=>{if(e.detail===0)close();}}><span/></button>{children(close)}</div></div>,document.body);

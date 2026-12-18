@@ -1,0 +1,11 @@
+CREATE TABLE telegram_outgoing (
+ id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ method TEXT NOT NULL,
+ body JSONB NOT NULL,
+ state TEXT NOT NULL DEFAULT 'PENDING' CHECK(state IN ('PENDING','PROCESSING','DONE','FAILED')),
+ attempts INTEGER NOT NULL DEFAULT 0,
+ retry_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ lease_until TIMESTAMPTZ,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX telegram_outgoing_retry_idx ON telegram_outgoing(retry_at) WHERE state IN ('PENDING','PROCESSING');

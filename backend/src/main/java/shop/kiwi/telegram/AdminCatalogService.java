@@ -98,9 +98,16 @@ public class AdminCatalogService {
 
   @Transactional
   public void removePhoto(long imageId,long productId) {
+    var keys=db.queryForList("SELECT storage_key,card_key,thumbnail_key FROM product_images WHERE id=? AND product_id=? FOR UPDATE",imageId,productId);
+    for(var row:keys)for(Object value:row.values())if(value instanceof String key&&!key.isBlank())db.update("INSERT INTO media_cleanup(storage_key) VALUES (?) ON CONFLICT DO NOTHING",key);
     db.update("DELETE FROM product_images WHERE id=? AND product_id=?",imageId,productId);
   }
 
+  @Transactional
+  public void setFocus(long image,long product,int focus){
+    if(focus<0||focus>100)throw new IllegalArgumentException("Invalid focus");
+    db.update("UPDATE product_images SET focus_y=? WHERE id=? AND product_id=?",focus,image,product);
+  }
   private void movement(long productId,int delta,int reserved,String reason,Long actor) {
     db.update("INSERT INTO stock_movements(variant_id,on_hand_delta,reserved_delta,reason,actor_telegram_id) SELECT id,?, ?,?,? FROM product_variants WHERE product_id=? ORDER BY id LIMIT 1",delta,reserved,reason,actor,productId);
   }

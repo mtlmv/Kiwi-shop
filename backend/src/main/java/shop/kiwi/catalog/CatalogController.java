@@ -18,12 +18,17 @@ public class CatalogController {
   if(filters.size()>16||filters.stream().anyMatch(e->e.getKey().length()>69||!e.getKey().substring(5).matches("[a-z][a-z0-9_]{0,63}")||e.getValue().length()>256||!e.getValue().matches("[a-zA-Z0-9_,]+")))
     throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid catalog filters");
   String escapedQuery=query.replace("\\","\\\\").replace("%","\\%").replace("_","\\_");
-  StringBuilder sql=new StringBuilder("SELECT p.id FROM products p JOIN categories c ON c.id=p.category_id WHERE p.status='PUBLISHED' AND p.name ILIKE ? ESCAPE '\\' AND EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id AND v.active AND v.price BETWEEN ? AND ?)");
-  List<Object> args=new ArrayList<>(List.of("%"+escapedQuery+"%",min,max));
+  StringBuilder sql=new StringBuilder("SELECT p.id FROM products p JOIN categories c ON c.id=p.category_id WHERE p.status='PUBLISHED' AND EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id AND v.active AND v.price BETWEEN ? AND ?)");
+  List<Object> args=new ArrayList<>(List.of(min,max));
+  if(!query.isBlank()){sql.append(" AND p.name ILIKE ? ESCAPE '\\'");args.add("%"+escapedQuery+"%");}
   if(!category.isBlank()&&!category.equals("Все")){sql.append(" AND c.name=?");args.add(category);}
   for(var e:filters){sql.append(" AND p.attributes->>? = ANY(string_to_array(?,','))");args.add(e.getKey().substring(5));args.add(e.getValue());}
-  sql.append(" ORDER BY p.id LIMIT ? OFFSET ?");args.add(Math.max(1,Math.min(limit,100)));args.add(offset);
-  return db.query(sql.toString(),(rs,n)->catalog.findById(rs.getLong(1)),args.toArray());
+  String sort=params.getOrDefault("sort","default");
+  if(!Set.of("default","asc","desc").contains(sort))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+  if(!sort.equals("default"))sql.append(" ORDER BY (SELECT min(v.price) FROM product_variants v WHERE v.product_id=p.id AND v.active) "+(sort.equals("asc")?"ASC":"DESC")+",p.id");else sql.append(" ORDER BY p.id");
+  sql.append(" LIMIT ? OFFSET ?");args.add(Math.max(1,Math.min(limit,100)));args.add(offset);
+  return catalog.findBatch(db.query(sql.toString(),(rs,n)->rs.getLong(1),args.toArray()),false);
  }
+ @GetMapping("/bounds") public Map<String,Long> bounds(){return db.query("SELECT coalesce(max(v.price),0) FROM product_variants v JOIN products p ON p.id=v.product_id WHERE v.active AND p.status='PUBLISHED'",r->{r.next();return Map.of("max",r.getLong(1));});}
  @GetMapping("/{id}") public ProductDto get(@PathVariable long id){return catalog.findById(id);}
 }

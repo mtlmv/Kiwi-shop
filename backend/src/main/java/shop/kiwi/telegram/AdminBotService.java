@@ -17,6 +17,7 @@ import static shop.kiwi.telegram.TelegramBotClient.button;
 @Service
 public class AdminBotService {
   private static final List<String> COLORS=List.of("Черный","Синий","Коричневый","Хаки","Красный","Серебристый","Золотой");
+  private final shop.kiwi.orders.OrderService orderService;
   private final TelegramBotClient bot;
   private final AdminCatalogService catalog;
   private final BotDraftStore drafts;
@@ -25,9 +26,15 @@ public class AdminBotService {
   private final AttributeBotService attributeBot;
   private final Map<Long,Deque<String>> history=new ConcurrentHashMap<>();
   private final Map<Long,String> current=new ConcurrentHashMap<>();
+  // Savepoint around each admin action: a failed SQL statement (duplicate SKU, expired order, stock below reserve)
+  // otherwise aborts the whole PostgreSQL transaction of the update, the error reply cannot be queued,
+  // and the update is retried five times and dropped without any answer to the admin.
+  private final org.springframework.transaction.support.TransactionTemplate savepoint;
 
-  public AdminBotService(TelegramBotClient bot,AdminCatalogService catalog,BotDraftStore drafts,JdbcTemplate db,AdminPhotoService photos,AttributeBotService attributeBot){this.attributeBot=attributeBot;
+  public AdminBotService(TelegramBotClient bot,AdminCatalogService catalog,BotDraftStore drafts,JdbcTemplate db,AdminPhotoService photos,AttributeBotService attributeBot,shop.kiwi.orders.OrderService orderService,org.springframework.transaction.PlatformTransactionManager manager){this.orderService=orderService;this.attributeBot=attributeBot;
     this.bot=bot;this.catalog=catalog;this.drafts=drafts;this.db=db;this.photos=photos;
+    this.savepoint=new org.springframework.transaction.support.TransactionTemplate(manager);
+    this.savepoint.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_NESTED);
   }
 
   public void menu(long chat){
@@ -38,15 +45,20 @@ public class AdminBotService {
   }
 
   public void callback(long admin,long chat,String data){
-    if(data.equals("back")&&drafts.get(admin)!=null&&drafts.get(admin).step().equals("ATTRIBUTES")){attributeBot.callback(admin,chat,"ac:screen");return;}
+    if(data.equals("back")&&drafts.get(admin)!=null&&drafts.get(admin).step().equals("ATTRIBUTES")){
+      try{savepoint.executeWithoutResult(tx->attributeBot.callback(admin,chat,"ac:screen"));}
+      catch(RuntimeException ex){bot.sendMessage(chat,"Действие не выполнено. Проверьте данные и повторите.",List.of(List.of(button("Меню","menu"))));}
+      return;
+    }
     if(data.equals("back")){
       Deque<String> stack=history.computeIfAbsent(admin,k->new ArrayDeque<>());
       data=stack.isEmpty()?"menu":stack.pop();
     }else if(!data.equals("menu")){
       String previous=current.getOrDefault(admin,"menu");
-      if(!previous.equals(data))history.computeIfAbsent(admin,k->new ArrayDeque<>()).push(previous);
+      if(!previous.equals(data)){Deque<String> stack=history.computeIfAbsent(admin,k->new ArrayDeque<>());stack.push(previous);while(stack.size()>30)stack.removeLast();}
     }
-    try{handleCallback(admin,chat,data);current.put(admin,data);}
+    final String action=data;
+    try{savepoint.executeWithoutResult(tx->handleCallback(admin,chat,action));current.put(admin,action);}
     catch(RuntimeException ex){bot.sendMessage(chat,"Действие не выполнено. Проверьте данные и повторите.",List.of(List.of(button("Меню","menu"))));}
   }
 
@@ -73,11 +85,14 @@ public class AdminBotService {
       case "images"->images(chat,Long.parseLong(parts[1]));
       case "addphoto"->{ObjectNode draft=drafts.empty();draft.put("productId",Long.parseLong(parts[1]));drafts.set(admin,"ADD_PHOTO",draft);prompt(chat,"Отправьте фотографию как фото Telegram. Можно отправить несколько по одной.");}
       case "showphoto"->{long imageId=Long.parseLong(parts[1]);AdminCatalogService.Product p=catalog.get(Long.parseLong(parts[2]));p.images().stream().filter(i->i.id()==imageId).findFirst().ifPresent(i->bot.sendPhoto(chat,i.fileId(),p.name()));}
+      case "focus"->{catalog.setFocus(Long.parseLong(parts[1]),Long.parseLong(parts[2]),Integer.parseInt(parts[3]));images(chat,Long.parseLong(parts[2]));}
       case "delphoto"->{catalog.removePhoto(Long.parseLong(parts[1]),Long.parseLong(parts[2]));images(chat,Long.parseLong(parts[2]));}
       case "publish"->{long id=Long.parseLong(parts[1]);AdminCatalogService.Product p=catalog.get(id);if(p.images().isEmpty()){bot.sendMessage(chat,"Добавьте хотя бы одно фото перед публикацией.",List.of(List.of(button("Фото","images:"+id))));return;}catalog.setStatus(id,"PUBLISHED");product(chat,id);}
       case "archive"->{long id=Long.parseLong(parts[1]);bot.sendMessage(chat,"Скрыть товар из каталога? История заявок сохранится.",List.of(List.of(button("Да, скрыть","confirmarchive:"+id),button("Назад","p:"+id))));}
       case "confirmarchive"->{long id=Long.parseLong(parts[1]);catalog.setStatus(id,"ARCHIVED");product(chat,id);}
       case "orders"->orders(chat);
+      case "order"->order(chat,java.util.UUID.fromString(parts[1]));
+      case "oa"->{var id=java.util.UUID.fromString(parts[2]);orderService.transition(id,parts[1],admin);order(chat,id);}
       case "stock"->stock(chat);
       default->menu(chat);
     }
@@ -91,14 +106,14 @@ public class AdminBotService {
       JsonNode photosNode=message.path("photo");
       if(!photosNode.isArray()||photosNode.isEmpty()){prompt(chat,"Отправьте именно фото, не текст или файл.");return;}
       String fileId=photosNode.get(photosNode.size()-1).path("file_id").asText("");
-      try{photos.addPhoto(draft.data().path("productId").asLong(),fileId);}
+      try{savepoint.executeWithoutResult(tx->photos.addPhoto(draft.data().path("productId").asLong(),fileId));}
       catch(RuntimeException ex){bot.sendMessage(chat,"Фото не сохранено в хранилище. Проверьте настройки S3.",List.of(List.of(button("Меню","menu"))));return;}
       bot.sendMessage(chat,"Фото сохранено. Отправьте ещё одно или откройте товар.",List.of(List.of(button("Товар","p:"+draft.data().path("productId").asLong()),button("Готово","menu"))));
       return;
     }
     String text=message.path("text").asText("").trim();
     if(text.isBlank()||text.length()>2000){prompt(chat,"Введите текст до 2000 символов.");return;}
-    try{handleText(admin,chat,draft,text);}catch(RuntimeException ex){prompt(chat,"Значение не принято. Проверьте формат и повторите.");}
+    try{savepoint.executeWithoutResult(tx->handleText(admin,chat,draft,text));}catch(RuntimeException ex){prompt(chat,"Значение не принято. Проверьте формат и повторите.");}
   }
 
   private void handleText(long admin,long chat,BotDraftStore.Draft draft,String text){
@@ -181,13 +196,30 @@ public class AdminBotService {
   private void images(long chat,long id){
     AdminCatalogService.Product p=catalog.get(id);if(p==null)return;
     List<List<TelegramBotClient.Button>> rows=new ArrayList<>();
-    for(int n=0;n<p.images().size();n++){AdminCatalogService.Image i=p.images().get(n);rows.add(List.of(button("Фото "+(n+1),"showphoto:"+i.id()+":"+id),button("Удалить фото "+(n+1),"delphoto:"+i.id()+":"+id)));}
+    for(int n=0;n<p.images().size();n++){AdminCatalogService.Image i=p.images().get(n);rows.add(List.of(button("Фото "+(n+1),"showphoto:"+i.id()+":"+id),button("Удалить фото "+(n+1),"delphoto:"+i.id()+":"+id)));rows.add(List.of(button("Фокус: Верх","focus:"+i.id()+":"+id+":0"),button("Центр","focus:"+i.id()+":"+id+":50"),button("Низ","focus:"+i.id()+":"+id+":100")));}
     rows.add(List.of(button("Добавить / заменить","addphoto:"+id),button("Товар","p:"+id)));
     bot.sendMessage(chat,"Фотографии товара. Для замены добавьте новое фото, затем удалите старое.",rows);
   }
   private void orders(long chat){
-    List<String> rows=db.query("SELECT number,status,total FROM orders ORDER BY created_at DESC LIMIT 10",(rs,n)->"K-"+rs.getLong(1)+" · "+rs.getString(2)+" · "+rs.getLong(3)/100+" ₽");
-    bot.sendMessage(chat,rows.isEmpty()?"Заявок пока нет.":String.join("\n",rows),List.of(List.of(button("Меню","menu"))));
+    List<List<TelegramBotClient.Button>> rows=new ArrayList<>();
+    db.query("SELECT id,number,status,total FROM orders ORDER BY created_at DESC LIMIT 20",(org.springframework.jdbc.core.RowCallbackHandler)rs->rows.add(List.of(button("K-"+rs.getLong("number")+" · "+rs.getString("status")+" · "+rs.getLong("total")/100+" ₽","order:"+rs.getObject("id")))));
+    rows.add(List.of(button("Меню","menu")));
+    bot.sendMessage(chat,rows.size()==1?"Заявок пока нет.":"Выберите заявку.",rows);
+  }
+  private void order(long chat,java.util.UUID id){
+    var row=db.queryForMap("SELECT o.*,u.telegram_id,u.username,u.first_name FROM orders o JOIN users u ON u.id=o.user_id WHERE o.id=?",id);
+    StringBuilder text=new StringBuilder("K-"+row.get("number")+" · "+row.get("status")+"\nПокупатель: "+row.get("first_name")+"\nTelegram ID: "+row.get("telegram_id"));
+    String username=(String)row.get("username");
+    if(username!=null&&username.matches("[A-Za-z0-9_]{5,32}"))text.append("\nКонтакт: https://t.me/").append(username);
+    else text.append("\nПокупатель без username. Прямая связь по ID зависит от настроек Telegram.");
+    for(var item:db.queryForList("SELECT * FROM order_items WHERE order_id=? ORDER BY variant_id",id))text.append("\n").append(item.get("name")).append(" · ").append(item.get("color")).append(" · ").append(item.get("quantity")).append(" шт.");
+    text.append("\nИтого: ").append(((Number)row.get("total")).longValue()/100).append(" ₽\nРезерв до: ").append(row.get("expires_at"));
+    List<List<TelegramBotClient.Button>> rows=new ArrayList<>();
+    String status=(String)row.get("status");
+    if(status.equals("NEW")){rows.add(List.of(button("Подтвердить","oa:confirm:"+id),button("Продлить +30 мин","oa:extend:"+id)));}
+    if(status.equals("NEW")||status.equals("CONFIRMED"))rows.add(List.of(button("Завершить продажу","oa:complete:"+id),button("Отменить","oa:cancel:"+id)));
+    rows.add(List.of(button("Заявки","orders"),button("Главное меню","menu")));
+    bot.sendMessage(chat,text.toString(),rows);
   }
   private void stock(long chat){
     List<String> rows=db.query("SELECT p.name,v.color,v.on_hand,v.reserved FROM product_variants v JOIN products p ON p.id=v.product_id ORDER BY p.id DESC LIMIT 30",(rs,n)->rs.getString(1)+" · "+rs.getString(2)+" · доступно "+(rs.getInt(3)-rs.getInt(4))+" / "+rs.getInt(3));

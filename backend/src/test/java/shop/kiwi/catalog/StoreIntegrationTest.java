@@ -45,6 +45,7 @@ class StoreIntegrationTest {
   assertFalse(result.contains("__security_literal"));
  }
  @Test void botDraftCancelAndSaveUseSameDefinitions() {
+  db.update("INSERT INTO staff(telegram_id,role,active) VALUES (748405368,'OWNER',true) ON CONFLICT(telegram_id) DO UPDATE SET active=true");
   long p=product("__attributes_test","1","1"),category=db.queryForObject("SELECT category_id FROM products WHERE id=?",Long.class,p);
   attributeBot.start(748405368,748405368,category,p);
   attributeBot.callback(748405368,748405368,"ac:set:material:3");

@@ -17,11 +17,19 @@ import java.net.URI;
 @Component
 public class TelegramBotClient {
   private final String token;
-  private final RestClient rest = RestClient.create();
+  private final org.springframework.jdbc.core.JdbcTemplate db;
+  private final com.fasterxml.jackson.databind.ObjectMapper json;
+  private final ThreadLocal<Boolean> queueMode=new ThreadLocal<>();
+  public void beginQueuedReplies(){queueMode.set(true);}
+  public void endQueuedReplies(){queueMode.remove();}
+  private final RestClient rest;
   private final ThreadLocal<Integer> editMessageId = new ThreadLocal<>();
   public void setEditTarget(int messageId) { editMessageId.set(messageId); }
   public void clearEditTarget() { editMessageId.remove(); }
-  public TelegramBotClient(@Value("${kiwi.telegram.bot-token:}") String token) { this.token = token; }
+  public TelegramBotClient(@Value("${kiwi.telegram.bot-token:}") String token,org.springframework.jdbc.core.JdbcTemplate db,com.fasterxml.jackson.databind.ObjectMapper json) { this.token = token;this.db=db;this.json=json;
+    var factory=new org.springframework.http.client.SimpleClientHttpRequestFactory();
+    factory.setConnectTimeout(5000);factory.setReadTimeout(15000);
+    this.rest=RestClient.builder().requestFactory(factory).build(); }
 
   public record Button(String text, String callbackData) {}
   public static Button button(String text, String data) { return new Button(text, data); }
@@ -67,13 +75,56 @@ public class TelegramBotClient {
   }
 
   public byte[] downloadFile(String fileId) {
-    String path=getFile(fileId).path("file_path").asText("");
+    JsonNode file=getFile(fileId);
+    long size=file.path("file_size").asLong(-1);
+    if(size<0||size>20_000_000)throw new IllegalArgumentException("Invalid photo size");
+    String path=file.path("file_path").asText("");
     if(path.isBlank()||!path.matches("[A-Za-z0-9_./-]+")||path.startsWith("/")||path.contains(".."))throw new IllegalStateException("Invalid Telegram file path");
-    try {return rest.get().uri(URI.create("https://api.telegram.org/file/bot"+token+"/"+path)).retrieve().body(byte[].class);}
+    try {return rest.get().uri(URI.create("https://api.telegram.org/file/bot"+token+"/"+path)).exchange((request,response)->{
+      if(!response.getStatusCode().is2xxSuccessful())throw new java.io.IOException("Download rejected");
+      byte[] bytes=response.getBody().readNBytes(20_000_001);
+      if(bytes.length>20_000_000)throw new java.io.IOException("Photo too large");
+      return bytes;
+    });}
     catch(Exception ex){throw new IllegalStateException("Telegram file download failed");}
   }
 
+  @org.springframework.scheduling.annotation.Scheduled(fixedDelay=1000)
+  public void sendQueuedReplies(){
+    // Claim one message at a time (each with its own lease) but drain up to 20 per tick:
+    // one message per second made every admin screen (answerCallback + reply) take 2+ seconds.
+    for(int i=0;i<20;i++)if(!sendNextQueuedReply())return;
+  }
+
+  private boolean sendNextQueuedReply(){
+    var rows=db.query("UPDATE telegram_outgoing SET state='PROCESSING',attempts=attempts+1,lease_until=now()+interval '2 minutes' WHERE id IN (SELECT id FROM telegram_outgoing WHERE (state='PENDING' AND retry_at<=now()) OR (state='PROCESSING' AND lease_until<now()) ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,method,body::text",
+      (rs,n)->new Object[]{rs.getLong(1),rs.getString(2),rs.getString(3)});
+    rows.sort(java.util.Comparator.comparingLong(row->(Long)row[0]));
+    for(var row:rows){
+      long id=(Long)row[0];String method=(String)row[1];
+      try{
+        Map<String,Object> body=json.readValue((String)row[2],new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
+        try{call(method,body);}
+        catch(RuntimeException ex){
+          if(!method.equals("editMessageText"))throw ex;
+          body.remove("message_id");call("sendMessage",body);
+        }
+        db.update("UPDATE telegram_outgoing SET state='DONE',body='{}',lease_until=NULL WHERE id=?",id);
+      }catch(Exception ex){
+        db.update("UPDATE telegram_outgoing SET state=CASE WHEN attempts>=5 THEN 'FAILED' ELSE 'PENDING' END,retry_at=now()+interval '30 seconds',lease_until=NULL WHERE id=?",id);
+        org.slf4j.LoggerFactory.getLogger(getClass()).warn("Outgoing Telegram message {} retained after failure",id);
+        return false;
+      }
+    }
+    return !rows.isEmpty();
+  }
+
   private JsonNode call(String method, Map<String, Object> body) {
+    if(Boolean.TRUE.equals(queueMode.get()) && java.util.Set.of("sendMessage","editMessageText","sendPhoto","answerCallbackQuery").contains(method)){
+      try{db.update("INSERT INTO telegram_outgoing(method,body) VALUES (?,?::jsonb)",method,json.writeValueAsString(body));}
+      catch(com.fasterxml.jackson.core.JsonProcessingException ex){throw new IllegalStateException("Invalid outgoing message");}
+      return JsonNodeFactory.instance.objectNode();
+    }
     if (token.isBlank()) throw new IllegalStateException("Telegram bot token is not configured");
     try {
       JsonNode response = rest.post().uri("https://api.telegram.org/bot{token}/{method}", token, method)

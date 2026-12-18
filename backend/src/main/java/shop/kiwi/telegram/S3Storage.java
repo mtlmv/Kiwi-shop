@@ -26,20 +26,24 @@ public class S3Storage implements ApplicationRunner {
       @Value("${kiwi.s3.secret-key:}") String secretKey,@Value("${kiwi.s3.local-auto-setup:false}") boolean localAutoSetup){
     this.bucket=bucket;this.region=region;this.endpoint=endpoint;this.accessKey=accessKey;this.secretKey=secretKey;this.localAutoSetup=localAutoSetup;
   }
-  private S3Client client(){
+  private S3Client sharedClient;
+  private synchronized S3Client client(){
+    if(sharedClient!=null)return sharedClient;
     if(bucket.isBlank()||accessKey.isBlank()||secretKey.isBlank())throw new IllegalStateException("S3 is not configured");
     var builder=S3Client.builder().region(Region.of(region)).credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey,secretKey)));
     if(!endpoint.isBlank())builder.endpointOverride(URI.create(endpoint)).forcePathStyle(true);
-    return builder.build();
+    return sharedClient=builder.overrideConfiguration(c->c.apiCallTimeout(java.time.Duration.ofSeconds(30)).apiCallAttemptTimeout(java.time.Duration.ofSeconds(15))).build();
   }
   @Override public void run(ApplicationArguments args){
     if(!localAutoSetup)return;
     if(!endpoint.startsWith("http://127.0.0.1:")&&!endpoint.startsWith("http://localhost:"))throw new IllegalStateException("Local S3 setup requires a loopback endpoint");
-    try(S3Client s3=client()){
+    {S3Client s3=client();
       try{s3.headBucket(HeadBucketRequest.builder().bucket(bucket).build());}
       catch(NoSuchBucketException ex){s3.createBucket(CreateBucketRequest.builder().bucket(bucket).build());}
     }
   }
-  public void put(String key,byte[] bytes){try(S3Client s3=client()){s3.putObject(PutObjectRequest.builder().bucket(bucket).key(key).contentType("image/jpeg").cacheControl("public, max-age=31536000, immutable").build(),RequestBody.fromBytes(bytes));}}
-  public byte[] get(String key){try(S3Client s3=client()){return s3.getObjectAsBytes(GetObjectRequest.builder().bucket(bucket).key(key).build()).asByteArray();}}
+  @jakarta.annotation.PreDestroy public synchronized void close(){if(sharedClient!=null)sharedClient.close();}
+  public void delete(String key){client().deleteObject(b->b.bucket(bucket).key(key));}
+  public void put(String key,byte[] bytes){{S3Client s3=client();s3.putObject(PutObjectRequest.builder().bucket(bucket).key(key).contentType("image/jpeg").cacheControl("public, max-age=31536000, immutable").build(),RequestBody.fromBytes(bytes));}}
+  public byte[] get(String key){{S3Client s3=client();return s3.getObjectAsBytes(GetObjectRequest.builder().bucket(bucket).key(key).build()).asByteArray();}}
 }

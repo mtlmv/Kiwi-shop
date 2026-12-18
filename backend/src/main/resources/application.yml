@@ -5,13 +5,25 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/kiwi}
     username: ${DB_USER:kiwi}
     password: ${DB_PASSWORD}
-  jpa:
-    open-in-view: false
-    hibernate:
-      ddl-auto: validate
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 5000
+      data-source-properties:
+        options: -c statement_timeout=5000
+  threads:
+    virtual:
+      enabled: true
   flyway:
     enabled: true
+  servlet:
+    multipart:
+      # No endpoint accepts uploads (photos arrive through Telegram); removes the multipart parser from the attack surface.
+      enabled: false
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
 server:
+  shutdown: graceful
   error:
     include-message: never
 management:

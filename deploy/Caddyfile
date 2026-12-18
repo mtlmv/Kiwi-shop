@@ -1,0 +1,10 @@
+{$KIWI_DOMAIN} {
+ encode zstd gzip
+ reverse_proxy 127.0.0.1:8081 {
+  header_up X-Forwarded-For {remote_host}
+ }
+ header {
+  X-Content-Type-Options nosniff
+  Referrer-Policy strict-origin-when-cross-origin
+ }
+}

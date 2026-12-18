@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import {authenticatedFetch,hasSession} from '../../shared/telegram/auth';
 export function useCart() {
- const [cart,setCart]=useState<Record<number,number>>(()=>{try{return JSON.parse(localStorage.getItem('kiwi-cart')||'{}');}catch{return {};}});
+ const [cart,setCart]=useState<Record<number,number>>(()=>{try{return JSON.parse(localStorage.getItem('kiwi-cart-guest')||'{}');}catch{return {};}});
  const cartRef=useRef(cart);cartRef.current=cart;
  const [pending,setPending]=useState<Record<number,boolean>>({}),[error,setError]=useState('');
  const busy=useRef(new Set<number>());
  const [removed,setRemoved]=useState<Record<number,{quantity:number;until:number}>>({});
- useEffect(()=>{const load=()=>{if(hasSession())void authenticatedFetch('/api/v1/cart').then(async r=>{if(r.ok)setCart(await r.json());else setError('Не удалось загрузить корзину');});};load();window.addEventListener('kiwi-session',load);return()=>window.removeEventListener('kiwi-session',load);},[]);
- useEffect(()=>{localStorage.setItem('kiwi-cart',JSON.stringify(cart));},[cart]);
+ useEffect(()=>{const load=()=>{if(hasSession()){setCart({});setRemoved({});void authenticatedFetch('/api/v1/cart').then(async r=>{if(r.ok)setCart(await r.json());else setError('Не удалось загрузить корзину');});}};load();window.addEventListener('kiwi-session',load);return()=>window.removeEventListener('kiwi-session',load);},[]);
+ useEffect(()=>{if(!hasSession())localStorage.setItem('kiwi-cart-guest',JSON.stringify(cart));},[cart]);
  useEffect(()=>{const timer=setInterval(()=>setRemoved(old=>Object.fromEntries(Object.entries(old).filter(([,v])=>v.until>Date.now()))),250);return()=>clearInterval(timer);},[]);
  async function change(id:number,quantity:number,max:number,ensure=false){
-  if(busy.current.has(id))return;
+  if(busy.current.size)return;
   const n=Math.max(0,Math.min(max,Math.floor(quantity)));
   busy.current.add(id);setPending(old=>({...old,[id]:true}));setError('');
   try{
@@ -20,7 +20,7 @@ export function useCart() {
     if(!response.ok)throw new Error('Не удалось изменить корзину. Проверьте наличие и повторите.');
     next=await response.json();
    }else{next={...cartRef.current};if(n)next[id]=ensure?next[id]||1:n;else delete next[id];}
-   if(!n&&cart[id])setRemoved(old=>({...old,[id]:{quantity:cart[id],until:Date.now()+2500}}));
+   if(!n&&cartRef.current[id])setRemoved(old=>({...old,[id]:{quantity:cart[id],until:Date.now()+2500}}));
    if(n)setRemoved(old=>{const result={...old};delete result[id];return result;});
    cartRef.current=next;setCart(next);
   }catch(ex){setError(ex instanceof Error?ex.message:'Не удалось изменить корзину');}

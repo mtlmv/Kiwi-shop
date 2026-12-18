@@ -37,6 +37,8 @@ public class AuthController {
       ON CONFLICT (telegram_id) DO UPDATE SET username=EXCLUDED.username, first_name=EXCLUDED.first_name
       RETURNING id
       """, Long.class, user.id(), user.username(), user.firstName());
+    // User upsert holds the row lock until commit, serializing the session cap.
+    db.update("DELETE FROM auth_sessions WHERE user_id=? AND (expires_at<now() OR token_hash IN (SELECT token_hash FROM auth_sessions WHERE user_id=? ORDER BY expires_at DESC,token_hash OFFSET 4))",userId,userId);
     byte[] tokenBytes = new byte[32];
     random.nextBytes(tokenBytes);
     String token = HexFormat.of().formatHex(tokenBytes);
