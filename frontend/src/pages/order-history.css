@@ -1,0 +1,18 @@
+.order-history { margin-top: 32px; padding-inline: 12px; }
+.order-group { border-top: 1px solid var(--line); padding: 18px 0; }
+.order-group header, .order-group footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 15px;
+}
+.order-group h4 { margin: 0; }
+.order-group header span { color: #536339; font-size: 13px; }
+.order-group .grid { padding: 0; margin: 14px 0; }
+.order-group .card { box-shadow: 0 0 0 1px #0000000a; cursor: default; }
+.order-group .photo { cursor: default; background: #e3e5df; }
+.order-group .product-title { white-space: normal; overflow-wrap: anywhere; }
+.order-group .product-bottom { flex-wrap: wrap; }
+.order-qty { padding: 5px 9px; background: #e6f5e1; border-radius: 20px; font-size: 12px; }

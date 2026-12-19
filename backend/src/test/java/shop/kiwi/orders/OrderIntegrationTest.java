@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
       "kiwi.telegram.polling-enabled=false",
       "kiwi.s3.local-auto-setup=false",
       "kiwi.admin-id=0",
+      "kiwi.s3.public-base-url=https://example.org/media/",
       "spring.task.scheduling.enabled=false"
     })
 @AutoConfigureMockMvc
@@ -115,7 +116,11 @@ class OrderIntegrationTest {
     assertTrue(db.queryForObject("SELECT payload->>'text' FROM notification_outbox"
         + " WHERE event_type='NEW_ORDER' AND order_id=(SELECT id FROM orders WHERE"
         + " idempotency_key=?)", String.class, key).startsWith("СРОЧНЫЙ ЗАКАЗ"));
+    db.update("UPDATE product_variants SET price=25000 WHERE id=?", v);
     api.perform(get("/api/v1/orders/guest/" + key)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].unitPrice").value(15000))
+        .andExpect(jsonPath("$.items[0].imageUrl").value(
+            "https://example.org/media/products/" + product + "/guest-large.jpg"))
         .andExpect(content().string(org.hamcrest.Matchers.containsString("\"kind\":\"QUICK\"")));
   }
 
@@ -148,6 +153,8 @@ class OrderIntegrationTest {
     assertEquals(user, db.queryForObject("SELECT user_id FROM orders WHERE idempotency_key=?",
         Long.class, key));
     api.perform(get("/api/v1/orders").header("Authorization", "Bearer " + bearer))
+        .andExpect(jsonPath("$[0].items[0].name").value("Order fixture"))
+        .andExpect(jsonPath("$[0].items[0].quantity").value(1))
         .andExpect(status().isOk())
         .andExpect(content().string(org.hamcrest.Matchers.containsString("\"kind\"")));
   }

@@ -11,6 +11,8 @@ import org.springframework.web.server.ResponseStatusException;
 public class OrderService {
   private final shop.kiwi.inventory.InventoryService inventory;
   private final JdbcTemplate db;
+  @org.springframework.beans.factory.annotation.Value("${kiwi.s3.public-base-url:}")
+  private String imageBase;
 
   @org.springframework.beans.factory.annotation.Value("${kiwi.reservation-minutes:30}")
   private int reservationMinutes = 30;
@@ -179,6 +181,7 @@ public class OrderService {
     var rows = db.queryForList("SELECT number,status,total,kind,delivery FROM orders WHERE user_id IS NULL"
         + " AND idempotency_key=?", key);
     if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    attachItems(rows);
     return rows.getFirst();
   }
 
@@ -291,9 +294,47 @@ public class OrderService {
   }
 
   public List<Map<String, Object>> list(long user) {
-    return db.queryForList(
+    var rows = db.queryForList(
         "SELECT id,number,status,total,kind,delivery FROM orders WHERE user_id=? ORDER BY"
             + " created_at DESC LIMIT 100",
         user);
+    attachItems(rows);
+    return rows;
+  }
+
+  public record ItemCard(long variantId, String name, String color, String material,
+      String style, long unitPrice, int quantity, String imageUrl) {}
+
+  private void attachItems(List<Map<String, Object>> orders) {
+    if (orders.isEmpty()) return;
+    Map<Long, List<ItemCard>> cards = new HashMap<>();
+    for (var order : orders) {
+      var items = new ArrayList<ItemCard>();
+      cards.put(((Number) order.get("number")).longValue(), items);
+      order.put("items", items);
+    }
+    // Keep the purchased variant and price even when the catalog changes.
+    String sql = """
+        SELECT o.number, oi.*, photo.image_key
+        FROM orders o JOIN order_items oi ON oi.order_id=o.id
+        JOIN product_variants v ON v.id=oi.variant_id
+        JOIN products p ON p.id=v.product_id
+        LEFT JOIN LATERAL (
+          SELECT coalesce(i.card_key,i.storage_key) AS image_key
+          FROM product_images i
+          WHERE p.status='PUBLISHED' AND i.product_id=p.id
+            AND (i.variant_id=v.id OR i.variant_id IS NULL)
+          ORDER BY i.variant_id NULLS LAST, i.position, i.id LIMIT 1
+        ) photo ON true
+        WHERE o.number IN (%s) ORDER BY o.number,oi.variant_id
+        """.formatted(String.join(",", Collections.nCopies(cards.size(), "?")));
+    String base = imageBase.replaceAll("/+$", "");
+    db.query(sql, (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
+      String key = rs.getString("image_key");
+      cards.get(rs.getLong("number")).add(new ItemCard(
+          rs.getLong("variant_id"), rs.getString("name"), rs.getString("color"),
+          rs.getString("material"), rs.getString("style"), rs.getLong("unit_price"),
+          rs.getInt("quantity"), key == null || base.isBlank() ? null : base + "/" + key));
+    }, cards.keySet().toArray());
   }
 }
