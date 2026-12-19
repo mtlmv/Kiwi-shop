@@ -37,6 +37,7 @@ kiwi:
     bot-token: ${TELEGRAM_BOT_TOKEN:}
     webhook-secret: ${TELEGRAM_WEBHOOK_SECRET:}
     mini-app-url: ${MINI_APP_URL:}
+    manager-username: ${MANAGER_USERNAME:}
     polling-enabled: ${TELEGRAM_POLLING_ENABLED:false}
   admin-id: ${KIWI_ADMIN_TELEGRAM_ID:0}
   s3:

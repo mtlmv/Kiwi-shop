@@ -1,6 +1,8 @@
 package shop.kiwi.telegram;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -20,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
       "kiwi.telegram.polling-enabled=false",
       "kiwi.s3.local-auto-setup=false",
       "kiwi.admin-id=0",
+      "kiwi.telegram.mini-app-url=https://kiwi-mhk.ru",
       "kiwi.telegram.webhook-secret=dummy-inbox-secret"
     })
 @AutoConfigureMockMvc
@@ -32,6 +35,7 @@ class TelegramInboxIntegrationTest {
   @Autowired BotDraftStore drafts;
   @Autowired ObjectMapper json;
   @Autowired MockMvc api;
+  @Autowired CartReminderService cartReminders;
 
   ObjectNode update(long id, long admin, String text) {
     ObjectNode update = json.createObjectNode();
@@ -132,6 +136,65 @@ class TelegramInboxIntegrationTest {
         0,
         db.queryForObject(
             "SELECT count(*) FROM telegram_updates WHERE update_id=999123002", Integer.class));
+  }
+
+  @Test
+  void startEnablesCustomerMessagesAndShowsStoreMenu() {
+    long customer = 999123007;
+    webhook.process(update(customer, customer, "/start"));
+    assertTrue(db.queryForObject("SELECT bot_write_allowed FROM users WHERE telegram_id=?",
+        Boolean.class, customer));
+    verify(bot).setMiniAppMenu(customer, "https://kiwi-mhk.ru");
+    verify(bot).sendCustomerWelcome(customer, "https://kiwi-mhk.ru", "", true);
+  }
+
+  @Test
+  void cartReminderIsSentOnceAndCanBeDisabled() {
+    long customer = 999123008;
+    webhook.process(update(customer, customer, "/start"));
+    long userId = db.queryForObject("SELECT id FROM users WHERE telegram_id=?", Long.class, customer);
+    long category = db.queryForObject("SELECT id FROM categories WHERE slug='bags'", Long.class);
+    long product = db.queryForObject("INSERT INTO products(category_id,name,status)"
+        + " VALUES (?,'Reminder bag','PUBLISHED') RETURNING id", Long.class, category);
+    long variant = db.queryForObject("INSERT INTO product_variants(product_id,sku,color,price,on_hand)"
+        + " VALUES (?,'reminder-test-8','Черный',300000,2) RETURNING id", Long.class, product);
+    db.update("INSERT INTO product_images(product_id,storage_key,telegram_file_id)"
+        + " VALUES (?,'reminder-test-photo','telegram-photo-id')", product);
+    db.update("INSERT INTO carts(user_id,updated_at) VALUES (?,now()-interval '11 minutes')", userId);
+    db.update("INSERT INTO cart_items(user_id,variant_id,quantity) VALUES (?,?,1)", userId, variant);
+    cartReminders.sendDueReminders();
+    cartReminders.sendDueReminders();
+    var reminderText = org.mockito.ArgumentCaptor.forClass(String.class);
+    verify(bot, times(1)).sendCartReminder(org.mockito.ArgumentMatchers.eq(customer),
+        reminderText.capture(), org.mockito.ArgumentMatchers.eq("https://kiwi-mhk.ru"),
+        org.mockito.ArgumentMatchers.eq("telegram-photo-id"));
+    assertTrue(reminderText.getValue().contains("Reminder bag · Черный ×1"));
+    assertNotNull(db.queryForObject("SELECT reminder_sent_at FROM carts WHERE user_id=?",
+        java.time.OffsetDateTime.class, userId));
+
+    ObjectNode callback = json.createObjectNode();
+    callback.put("update_id", 999123108);
+    var query = callback.putObject("callback_query");
+    query.put("id", "reminder-off-8");
+    query.put("data", "cart_reminders_off");
+    query.putObject("from").put("id", customer);
+    query.putObject("message").putObject("chat").put("id", customer);
+    webhook.process(callback);
+    assertFalse(db.queryForObject("SELECT cart_reminders_enabled FROM users WHERE id=?",
+        Boolean.class, userId));
+    db.update("UPDATE carts SET updated_at=now()-interval '11 minutes',reminder_sent_at=NULL"
+        + " WHERE user_id=?", userId);
+    cartReminders.sendDueReminders();
+    verify(bot, times(1)).sendCartReminder(org.mockito.ArgumentMatchers.eq(customer),
+        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("https://kiwi-mhk.ru"),
+        org.mockito.ArgumentMatchers.eq("telegram-photo-id"));
+    webhook.process(update(999123109, customer, "/reminders_on"));
+    assertTrue(db.queryForObject("SELECT cart_reminders_enabled FROM users WHERE id=?",
+        Boolean.class, userId));
+    cartReminders.sendDueReminders();
+    verify(bot, times(2)).sendCartReminder(org.mockito.ArgumentMatchers.eq(customer),
+        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("https://kiwi-mhk.ru"),
+        org.mockito.ArgumentMatchers.eq("telegram-photo-id"));
   }
 
   @Test

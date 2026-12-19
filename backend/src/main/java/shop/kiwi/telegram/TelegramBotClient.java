@@ -109,6 +109,44 @@ public class TelegramBotClient {
                 List.of(List.of(Map.of("text", "Открыть Kiwi", "web_app", Map.of("url", url)))))));
   }
 
+  public void setMiniAppMenu(long chatId, String url) {
+    if (url == null || url.isBlank()) return;
+    call("setChatMenuButton", Map.of("chat_id", chatId, "menu_button",
+        Map.of("type", "web_app", "text", "Магазин Kiwi", "web_app", Map.of("url", url))));
+  }
+
+  public void sendCustomerWelcome(long chatId, String url, String managerUsername, boolean remindersEnabled) {
+    if (url == null || url.isBlank()) {
+      sendMessage(chatId, "Добро пожаловать в Kiwi!", List.of());
+      return;
+    }
+    List<List<Map<String, Object>>> rows = new ArrayList<>();
+    rows.add(List.of(Map.of("text", "🛍 Открыть каталог", "web_app", Map.of("url", url))));
+    if (managerUsername != null && managerUsername.matches("[A-Za-z0-9_]{5,32}"))
+      rows.add(List.of(Map.of("text", "💬 Написать менеджеру",
+          "url", "https://t.me/" + managerUsername)));
+    if (!remindersEnabled)
+      rows.add(List.of(Map.of("text", "🔔 Включить напоминания о корзине",
+          "callback_data", "cart_reminders_on")));
+    call("sendMessage", Map.of("chat_id", chatId,
+        "text", "👋 Добро пожаловать в Kiwi!\n\nВыбирайте аксессуары в каталоге и отправляйте заказ прямо из магазина.",
+        "reply_markup", Map.of("inline_keyboard", rows)));
+  }
+
+  public void sendCartReminder(long chatId, String text, String url, String photoFileId) {
+    if (url == null || url.isBlank()) return;
+    String cartUrl = url + (url.contains("?") ? "&" : "?") + "cart=1";
+    Map<String, Object> markup = Map.of("inline_keyboard", List.of(
+        List.of(Map.of("text", "🛒 Вернуться в корзину", "web_app", Map.of("url", cartUrl))),
+        List.of(Map.of("text", "🔕 Не напоминать о корзине", "callback_data", "cart_reminders_off"))));
+    if (photoFileId == null || photoFileId.isBlank())
+      call("sendMessage", Map.of("chat_id", chatId, "text", text, "reply_markup", markup));
+    else
+      call("sendPhoto", Map.of("chat_id", chatId, "photo", photoFileId,
+          "caption", text.length() <= 1024 ? text : text.substring(0, 1021) + "...",
+          "reply_markup", markup));
+  }
+
   public void answerCallback(String callbackId) {
     if (callbackId != null && !callbackId.isBlank())
       call("answerCallbackQuery", Map.of("callback_query_id", callbackId));
@@ -209,7 +247,7 @@ public class TelegramBotClient {
 
   private JsonNode call(String method, Map<String, Object> body) {
     if (Boolean.TRUE.equals(queueMode.get())
-        && java.util.Set.of("sendMessage", "editMessageText", "sendPhoto", "answerCallbackQuery")
+        && java.util.Set.of("sendMessage", "editMessageText", "sendPhoto", "answerCallbackQuery", "setChatMenuButton")
             .contains(method)) {
       try {
         db.update(

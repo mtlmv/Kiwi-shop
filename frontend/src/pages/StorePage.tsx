@@ -18,7 +18,7 @@ export function StorePage({products:initialProducts}:{products:Product[]}) {
  const [variantChoices,setVariantChoices]=useState<Record<number,number>>({});
  const [fresh,setFresh]=useState<Record<number,Product>>({});
  const products=Object.values<Product>({...Object.fromEntries(initialProducts.map(p=>[p.id,p])),...fresh}).map(p=>{const chosen=p.variants.find(v=>v.id===variantChoices[p.id])||p.variants.find(v=>v.available>0)||p.variants[0];return {...p,variants:[chosen,...p.variants.filter(v=>v.id!==chosen.id)]};});
- const [tab,setTab]=useState<Tab>('catalog'),[category,setCategory]=useState('Все'),[query,setQuery]=useState(''),[sort,setSort]=useState('default'),[filters,setFilters]=useState(false),[sortOpen,setSortOpen]=useState(false),[favorites,setFavorites]=useState<number[]>(()=>{try{return JSON.parse(localStorage.getItem('kiwi-favorites-guest')||'[]');}catch{return [];}}),[options,setOptions]=useState<Record<string,string[]>>({});
+ const [tab,setTab]=useState<Tab>(()=>new URLSearchParams(location.search).has('cart')?'cart':'catalog'),[category,setCategory]=useState('Все'),[query,setQuery]=useState(''),[sort,setSort]=useState('default'),[filters,setFilters]=useState(false),[sortOpen,setSortOpen]=useState(false),[favorites,setFavorites]=useState<number[]>(()=>{try{return JSON.parse(localStorage.getItem('kiwi-favorites-guest')||'[]');}catch{return [];}}),[options,setOptions]=useState<Record<string,string[]>>({});
  useTelegramBack(filters||sortOpen,10,()=>{setFilters(false);setSortOpen(false);});
  const [guestCheckout,setGuestCheckout]=useState(false);
  const [orderNotice,setOrderNotice]=useState(''),[orders,setOrders]=useState<{number:number;status:string;total:number;kind:string;delivery:string}[]>([]);

@@ -12,7 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/v1/telegram")
 public class TelegramWebhookController {
-  private final String secret, miniAppUrl;
+  private final String secret, miniAppUrl, managerUsername;
   private final JdbcTemplate db;
   private final TelegramBotClient bot;
   private final AdminCatalogService catalog;
@@ -32,6 +32,7 @@ public class TelegramWebhookController {
   public TelegramWebhookController(
       @Value("${kiwi.telegram.webhook-secret:}") String secret,
       @Value("${kiwi.telegram.mini-app-url:}") String miniAppUrl,
+      @Value("${kiwi.telegram.manager-username:}") String managerUsername,
       JdbcTemplate db,
       TelegramBotClient bot,
       AdminCatalogService catalog,
@@ -44,6 +45,7 @@ public class TelegramWebhookController {
     this.drafts = drafts;
     this.secret = secret;
     this.miniAppUrl = miniAppUrl;
+    this.managerUsername = managerUsername.replaceFirst("^@", "");
     this.db = db;
     this.bot = bot;
     this.catalog = catalog;
@@ -184,6 +186,15 @@ public class TelegramWebhookController {
     if (chat <= 0 || sender <= 0 || chat != sender) return;
     if (!callback.isMissingNode()) {
       bot.answerCallback(callback.path("id").asText());
+      String data = callback.path("data").asText("");
+      if (data.equals("cart_reminders_off") || data.equals("cart_reminders_on")) {
+        boolean enabled = data.equals("cart_reminders_on");
+        db.update("UPDATE users SET cart_reminders_enabled=? WHERE telegram_id=?", enabled, sender);
+        bot.sendMessage(chat, enabled ? "Напоминания о корзине включены."
+            : "Напоминания о корзине отключены. Чтобы снова включить их, отправьте /reminders_on.",
+            java.util.List.of());
+        return;
+      }
       if (catalog.isAdmin(sender)) {
         bot.setEditTarget(message.path("message_id").asInt());
         try {
@@ -197,7 +208,23 @@ public class TelegramWebhookController {
     String command = message.path("text").asText("");
     if (command.equals("/start") || command.equals("/kiwi")) {
       if (catalog.isAdmin(sender)) admin.menu(chat);
-      else bot.sendMiniAppButton(chat, "Добро пожаловать в Kiwi.", miniAppUrl);
+      else {
+        JsonNode profile = message.path("from");
+        db.update("INSERT INTO users(telegram_id,username,first_name,bot_write_allowed)"
+            + " VALUES (?,?,?,TRUE) ON CONFLICT(telegram_id) DO UPDATE SET"
+            + " username=EXCLUDED.username,first_name=EXCLUDED.first_name,bot_write_allowed=TRUE",
+            sender, profile.path("username").asText(null), profile.path("first_name").asText("Покупатель"));
+        bot.setMiniAppMenu(chat, miniAppUrl);
+        boolean remindersEnabled = Boolean.TRUE.equals(db.queryForObject(
+            "SELECT cart_reminders_enabled FROM users WHERE telegram_id=?", Boolean.class, sender));
+        bot.sendCustomerWelcome(chat, miniAppUrl, managerUsername, remindersEnabled);
+      }
+    } else if (command.equals("/reminders_on") || command.equals("/reminders_off")) {
+      boolean enabled = command.equals("/reminders_on");
+      int changed = db.update("UPDATE users SET cart_reminders_enabled=? WHERE telegram_id=?",
+          enabled, sender);
+      if (changed > 0) bot.sendMessage(chat, enabled ? "Напоминания о корзине включены."
+          : "Напоминания о корзине отключены.", java.util.List.of());
     } else if (catalog.isAdmin(sender)) admin.message(sender, chat, message);
   }
 }

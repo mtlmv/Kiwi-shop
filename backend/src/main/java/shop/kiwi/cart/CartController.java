@@ -82,6 +82,7 @@ public class CartController {
         "INSERT INTO cart_items(user_id,variant_id,quantity) VALUES (?,?,1) ON CONFLICT DO NOTHING",
         user,
         variant);
+    db.update("UPDATE carts SET updated_at=now(),reminder_sent_at=NULL WHERE user_id=?", user);
     return items(user);
   }
 
@@ -110,6 +111,7 @@ public class CartController {
           variant,
           quantity);
     }
+    db.update("UPDATE carts SET updated_at=now(),reminder_sent_at=NULL WHERE user_id=?", user);
     return items(user);
   }
 
