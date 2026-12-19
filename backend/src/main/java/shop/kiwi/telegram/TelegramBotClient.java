@@ -223,13 +223,16 @@ public class TelegramBotClient {
     }
     if (token.isBlank()) throw new IllegalStateException("Telegram bot token is not configured");
     try {
-      JsonNode response =
+      // RestClient's default JSON converter may use a different Jackson major version than the
+      // JsonNode used by this client. Read text first, then parse with our configured mapper.
+      String raw =
           rest.post()
               .uri("https://api.telegram.org/bot{token}/{method}", token, method)
               .contentType(MediaType.APPLICATION_JSON)
               .body(body)
               .retrieve()
-              .body(JsonNode.class);
+              .body(String.class);
+      JsonNode response = raw == null ? null : json.readTree(raw);
       if (response == null || !response.path("ok").asBoolean()) throw new IllegalStateException();
       return response;
     } catch (HttpClientErrorException ex) {
