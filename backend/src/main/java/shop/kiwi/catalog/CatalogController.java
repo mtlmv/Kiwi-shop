@@ -18,6 +18,18 @@ public class CatalogController {
     this.db = db;
   }
 
+  @GetMapping("/variants")
+  @Transactional(readOnly = true)
+  public List<ProductDto> byVariants(@RequestParam List<Long> ids) {
+    if (ids.isEmpty() || ids.size() > 100 || ids.stream().anyMatch(id -> id == null || id <= 0))
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    String marks = String.join(",", Collections.nCopies(ids.size(), "?"));
+    var products = db.query(
+        "SELECT DISTINCT product_id FROM product_variants WHERE id IN (" + marks + ")",
+        (rs, row) -> rs.getLong(1), ids.toArray());
+    return catalog.findBatch(products, false);
+  }
+
   @GetMapping
   @Transactional(readOnly = true)
   public List<ProductDto> list(

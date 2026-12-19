@@ -197,6 +197,23 @@ class OrderIntegrationTest {
   }
 
   @Test
+  void soldOutVariantStaysUnavailableAfterExpiryWorkerRuns() throws Exception {
+    admin();
+    long buyer = user(999000991), item = variant();
+    cart(buyer, item, 3);
+    UUID id = (UUID) orders.create(buyer, UUID.randomUUID()).get("id");
+    orders.transition(id, "complete", 999111222);
+    db.update("UPDATE orders SET expires_at=now()-interval '2 days' WHERE id=?", id);
+    orders.expire();
+    api.perform(get("/api/v1/products/variants").param("ids", Long.toString(item)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].variants[0].available").value(0));
+    cart(buyer, item, 1);
+    assertThrows(org.springframework.web.server.ResponseStatusException.class,
+        () -> orders.create(buyer, UUID.randomUUID()));
+  }
+
+  @Test
   void cancelAndExpiryReleaseWithoutSelling() {
     admin();
     long u = user(999000002), v = variant();

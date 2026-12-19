@@ -8,7 +8,14 @@ export function useCart() {
  const [removed,setRemoved]=useState<Record<number,{quantity:number;until:number}>>({});
  useEffect(()=>{const load=()=>{if(hasSession()){setCart({});setRemoved({});void authenticatedFetch('/api/v1/cart').then(async r=>{if(r.ok)setCart(await r.json());else setError('Не удалось загрузить корзину');});}};load();window.addEventListener('kiwi-session',load);return()=>window.removeEventListener('kiwi-session',load);},[]);
  useEffect(()=>{if(!hasSession())localStorage.setItem('kiwi-cart-guest',JSON.stringify(cart));},[cart]);
- useEffect(()=>{const timer=setInterval(()=>setRemoved(old=>Object.fromEntries(Object.entries(old).filter(([,v])=>v.until>Date.now()))),250);return()=>clearInterval(timer);},[]);
+ useEffect(()=>{
+  const deadlines=Object.values(removed).map(item=>item.until);
+  if(!deadlines.length)return;
+  const timer=setTimeout(()=>setRemoved(old=>Object.fromEntries(
+   Object.entries(old).filter(([,item])=>item.until>Date.now())
+  )),Math.max(0,Math.min(...deadlines)-Date.now()));
+  return()=>clearTimeout(timer);
+ },[removed]);
  async function change(id:number,quantity:number,max:number,ensure=false){
   if(busy.current.size)return;
   const n=Math.max(0,Math.min(max,Math.floor(quantity)));
