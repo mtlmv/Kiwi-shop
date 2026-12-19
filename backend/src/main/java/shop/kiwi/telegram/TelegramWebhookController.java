@@ -205,20 +205,24 @@ public class TelegramWebhookController {
       }
       return;
     }
-    String command = message.path("text").asText("");
+    String command = message.path("text").asText("").strip().split("\\s+", 2)[0]
+        .replaceFirst("@[A-Za-z0-9_]+$", "");
     if (command.equals("/start") || command.equals("/kiwi")) {
-      if (catalog.isAdmin(sender)) admin.menu(chat);
-      else {
-        JsonNode profile = message.path("from");
-        db.update("INSERT INTO users(telegram_id,username,first_name,bot_write_allowed)"
-            + " VALUES (?,?,?,TRUE) ON CONFLICT(telegram_id) DO UPDATE SET"
-            + " username=EXCLUDED.username,first_name=EXCLUDED.first_name,bot_write_allowed=TRUE",
-            sender, profile.path("username").asText(null), profile.path("first_name").asText("Покупатель"));
-        bot.setMiniAppMenu(chat, miniAppUrl);
-        boolean remindersEnabled = Boolean.TRUE.equals(db.queryForObject(
-            "SELECT cart_reminders_enabled FROM users WHERE telegram_id=?", Boolean.class, sender));
-        bot.sendCustomerWelcome(chat, miniAppUrl, managerUsername, remindersEnabled);
+      boolean staff = catalog.isAdmin(sender);
+      if (staff && command.equals("/kiwi")) {
+        admin.menu(chat);
+        return;
       }
+      JsonNode profile = message.path("from");
+      db.update("INSERT INTO users(telegram_id,username,first_name,bot_write_allowed)"
+          + " VALUES (?,?,?,TRUE) ON CONFLICT(telegram_id) DO UPDATE SET"
+          + " username=EXCLUDED.username,first_name=EXCLUDED.first_name,bot_write_allowed=TRUE",
+          sender, profile.path("username").asText(null), profile.path("first_name").asText("Покупатель"));
+      bot.setMiniAppMenu(chat, miniAppUrl);
+      boolean remindersEnabled = Boolean.TRUE.equals(db.queryForObject(
+          "SELECT cart_reminders_enabled FROM users WHERE telegram_id=?", Boolean.class, sender));
+      bot.sendCustomerWelcome(chat, miniAppUrl, managerUsername, remindersEnabled);
+      if (staff) admin.menu(chat);
     } else if (command.equals("/reminders_on") || command.equals("/reminders_off")) {
       boolean enabled = command.equals("/reminders_on");
       int changed = db.update("UPDATE users SET cart_reminders_enabled=? WHERE telegram_id=?",

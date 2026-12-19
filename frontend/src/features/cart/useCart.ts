@@ -5,8 +5,22 @@ export function useCart() {
  const cartRef=useRef(cart);cartRef.current=cart;
  const [pending,setPending]=useState<Record<number,boolean>>({}),[error,setError]=useState('');
  const busy=useRef(new Set<number>());
+ const loading=useRef(hasSession());
  const [removed,setRemoved]=useState<Record<number,{quantity:number;until:number}>>({});
- useEffect(()=>{const load=()=>{if(hasSession()){setCart({});setRemoved({});void authenticatedFetch('/api/v1/cart').then(async r=>{if(r.ok)setCart(await r.json());else setError('Не удалось загрузить корзину');});}};load();window.addEventListener('kiwi-session',load);return()=>window.removeEventListener('kiwi-session',load);},[]);
+ useEffect(()=>{
+  if(!hasSession()){
+   if(window.Telegram?.WebApp?.initData)setError('Не удалось войти через Telegram. Корзина сохранится только на устройстве. Откройте магазин заново через /start.');
+   return;
+  }
+  const controller=new AbortController();
+  setCart({});
+  void authenticatedFetch('/api/v1/cart',{signal:controller.signal})
+   .then(response=>{if(!response.ok)throw new Error();return response.json();})
+   .then(items=>{cartRef.current=items;setCart(items);setError('');})
+   .catch(()=>{if(!controller.signal.aborted)setError('Не удалось загрузить корзину');})
+   .finally(()=>{if(!controller.signal.aborted)loading.current=false;});
+  return()=>controller.abort();
+ },[]);
  useEffect(()=>{if(!hasSession())localStorage.setItem('kiwi-cart-guest',JSON.stringify(cart));},[cart]);
  useEffect(()=>{
   const deadlines=Object.values(removed).map(item=>item.until);
@@ -17,6 +31,7 @@ export function useCart() {
   return()=>clearTimeout(timer);
  },[removed]);
  async function change(id:number,quantity:number,max:number,ensure=false){
+  if(loading.current){setError('Корзина загружается…');return;}
   if(busy.current.size)return;
   const n=Math.max(0,Math.min(max,Math.floor(quantity)));
   busy.current.add(id);setPending(old=>({...old,[id]:true}));setError('');

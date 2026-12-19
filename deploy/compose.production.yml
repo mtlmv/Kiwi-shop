@@ -22,6 +22,7 @@ services:
     env_file: .env
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/kiwi
+      MINI_APP_URL: ${MINI_APP_URL:-https://kiwi-mhk.ru}
       TELEGRAM_POLLING_ENABLED: 'false'
       S3_LOCAL_AUTO_SETUP: 'false'
     depends_on:

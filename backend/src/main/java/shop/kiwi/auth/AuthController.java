@@ -38,14 +38,15 @@ public class AuthController {
     Long userId =
         db.queryForObject(
             """
-            INSERT INTO users(telegram_id, username, first_name) VALUES (?, ?, ?)
-            ON CONFLICT (telegram_id) DO UPDATE SET username=EXCLUDED.username, first_name=EXCLUDED.first_name
+            INSERT INTO users(telegram_id, username, first_name, bot_write_allowed) VALUES (?, ?, ?, ?)
+            ON CONFLICT (telegram_id) DO UPDATE SET username=EXCLUDED.username, first_name=EXCLUDED.first_name,
+              bot_write_allowed=users.bot_write_allowed OR EXCLUDED.bot_write_allowed
             RETURNING id
             """,
             Long.class,
             user.id(),
             user.username(),
-            user.firstName());
+            user.firstName(), user.allowsWrite());
     // User upsert holds the row lock until commit, serializing the session cap.
     db.update(
         "DELETE FROM auth_sessions WHERE user_id=? AND (expires_at<now() OR token_hash IN (SELECT"

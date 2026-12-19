@@ -5,6 +5,7 @@ export async function connectTelegram(): Promise<TelegramSession | null> {
   const initData = window.Telegram?.WebApp?.initData;
   if (!initData) return null;
   const response = await fetch('/api/v1/auth/telegram', {
+    signal: AbortSignal.timeout(8000),
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ initData }),

@@ -149,6 +149,36 @@ class TelegramInboxIntegrationTest {
   }
 
   @Test
+  void adminStartAlsoShowsShopAndQueuesRealMenuAndPhotoPayloads() throws Exception {
+    long chat = 999123077;
+    db.update("INSERT INTO staff(telegram_id,role,active) VALUES (?,'OWNER',true)", chat);
+    webhook.process(update(chat, chat, "/start campaign"));
+    verify(bot).setMiniAppMenu(chat, "https://kiwi-mhk.ru");
+    verify(bot).sendCustomerWelcome(chat, "https://kiwi-mhk.ru", "", true);
+
+    var client = new TelegramBotClient("", db, json);
+    String url = "https://kiwi-mhk.ru";
+    client.beginQueuedReplies();
+    try {
+      client.setMiniAppMenu(0, url);
+      client.sendCustomerWelcome(chat, url, "", true);
+      client.sendCartReminder(chat, "Тест", url, "photo");
+    } finally {
+      client.endQueuedReplies();
+    }
+    var rows = db.queryForList("SELECT body::text FROM telegram_outgoing ORDER BY id DESC LIMIT 3", String.class);
+    var menu = json.readTree(rows.get(2));
+    assertFalse(menu.has("chat_id"));
+    assertEquals("Каталог магазина", menu.at("/menu_button/text").asText());
+    assertEquals(url, menu.at("/menu_button/web_app/url").asText());
+    assertEquals(url, json.readTree(rows.get(1)).at("/reply_markup/inline_keyboard/0/0/web_app/url").asText());
+    var photo = json.readTree(rows.getFirst());
+    assertEquals("photo", photo.path("photo").asText());
+    assertEquals(url + "?cart=1", photo.at("/reply_markup/inline_keyboard/0/0/web_app/url").asText());
+    assertEquals("cart_reminders_off", photo.at("/reply_markup/inline_keyboard/1/0/callback_data").asText());
+  }
+
+  @Test
   void cartReminderIsSentOnceAndCanBeDisabled() {
     long customer = 999123008;
     webhook.process(update(customer, customer, "/start"));
@@ -160,8 +190,12 @@ class TelegramInboxIntegrationTest {
         + " VALUES (?,'reminder-test-8','Черный',300000,2) RETURNING id", Long.class, product);
     db.update("INSERT INTO product_images(product_id,storage_key,telegram_file_id)"
         + " VALUES (?,'reminder-test-photo','telegram-photo-id')", product);
-    db.update("INSERT INTO carts(user_id,updated_at) VALUES (?,now()-interval '11 minutes')", userId);
+    db.update("INSERT INTO carts(user_id,updated_at) VALUES (?,now()-interval '19 minutes')", userId);
     db.update("INSERT INTO cart_items(user_id,variant_id,quantity) VALUES (?,?,1)", userId, variant);
+    cartReminders.sendDueReminders();
+    assertNull(db.queryForObject("SELECT reminder_sent_at FROM carts WHERE user_id=?",
+        java.time.OffsetDateTime.class, userId));
+    db.update("UPDATE carts SET updated_at=now()-interval '20 minutes' WHERE user_id=?", userId);
     cartReminders.sendDueReminders();
     cartReminders.sendDueReminders();
     var reminderText = org.mockito.ArgumentCaptor.forClass(String.class);
@@ -172,6 +206,15 @@ class TelegramInboxIntegrationTest {
     assertNotNull(db.queryForObject("SELECT reminder_sent_at FROM carts WHERE user_id=?",
         java.time.OffsetDateTime.class, userId));
 
+    var client = new TelegramBotClient("", db, json);
+    client.beginQueuedReplies();
+    try {
+      client.sendCartReminder(customer, "Test", "https://kiwi-mhk.ru", null);
+    } finally {
+      client.endQueuedReplies();
+    }
+    long queued = db.queryForObject("SELECT max(id) FROM telegram_outgoing", Long.class);
+    assertTrue(client.reminderStillValid(queued, customer));
     ObjectNode callback = json.createObjectNode();
     callback.put("update_id", 999123108);
     var query = callback.putObject("callback_query");
@@ -180,9 +223,10 @@ class TelegramInboxIntegrationTest {
     query.putObject("from").put("id", customer);
     query.putObject("message").putObject("chat").put("id", customer);
     webhook.process(callback);
+    assertFalse(client.reminderStillValid(queued, customer));
     assertFalse(db.queryForObject("SELECT cart_reminders_enabled FROM users WHERE id=?",
         Boolean.class, userId));
-    db.update("UPDATE carts SET updated_at=now()-interval '11 minutes',reminder_sent_at=NULL"
+    db.update("UPDATE carts SET updated_at=now()-interval '21 minutes',reminder_sent_at=NULL"
         + " WHERE user_id=?", userId);
     cartReminders.sendDueReminders();
     verify(bot, times(1)).sendCartReminder(org.mockito.ArgumentMatchers.eq(customer),

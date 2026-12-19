@@ -32,7 +32,11 @@ class TelegramInitDataVerifierTest {
             + "&hash="
             + hash;
     assertEquals(123, verifier.verify(data).id());
-    assertEquals(123, verifier.verify(data + "&signature=telegram-ed25519-signature").id());
+    String signed = check.replace("\nuser=", "\nsignature=test-signature\nuser=");
+    String signedHash = HexFormat.of().formatHex(hmac(secret, signed.getBytes(StandardCharsets.UTF_8)));
+    String withSignature = data.replace(hash, signedHash) + "&signature=test-signature";
+    assertEquals(123, verifier.verify(withSignature).id());
+    assertThrows(IllegalArgumentException.class, () -> verifier.verify(withSignature + "x"));
     assertThrows(
         IllegalArgumentException.class, () -> verifier.verify(data.replace("Kiwi", "Other")));
     assertThrows(

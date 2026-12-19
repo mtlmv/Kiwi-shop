@@ -109,10 +109,30 @@ public class TelegramBotClient {
                 List.of(List.of(Map.of("text", "Открыть Kiwi", "web_app", Map.of("url", url)))))));
   }
 
+  @Value("${kiwi.telegram.mini-app-url:}")
+  private String storeUrl;
+
+  @Value("${kiwi.telegram.manager-username:}")
+  private String manager;
+
+  @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+  public void installStoreMenu() {
+    if (token.isBlank() || storeUrl.isBlank()) return;
+    beginQueuedReplies();
+    try {
+      setMiniAppMenu(0, storeUrl);
+    } finally {
+      endQueuedReplies();
+    }
+  }
+
   public void setMiniAppMenu(long chatId, String url) {
     if (url == null || url.isBlank()) return;
-    call("setChatMenuButton", Map.of("chat_id", chatId, "menu_button",
-        Map.of("type", "web_app", "text", "Магазин Kiwi", "web_app", Map.of("url", url))));
+    Map<String, Object> body = new LinkedHashMap<>();
+    if (chatId > 0) body.put("chat_id", chatId);
+    body.put("menu_button", Map.of("type", "web_app", "text", "Каталог магазина",
+        "web_app", Map.of("url", url)));
+    call("setChatMenuButton", body);
   }
 
   public void sendCustomerWelcome(long chatId, String url, String managerUsername, boolean remindersEnabled) {
@@ -121,7 +141,7 @@ public class TelegramBotClient {
       return;
     }
     List<List<Map<String, Object>>> rows = new ArrayList<>();
-    rows.add(List.of(Map.of("text", "🛍 Открыть каталог", "web_app", Map.of("url", url))));
+    rows.add(List.of(Map.of("text", "🛍 Каталог магазина", "web_app", Map.of("url", url))));
     if (managerUsername != null && managerUsername.matches("[A-Za-z0-9_]{5,32}"))
       rows.add(List.of(Map.of("text", "💬 Написать менеджеру",
           "url", "https://t.me/" + managerUsername)));
@@ -129,22 +149,32 @@ public class TelegramBotClient {
       rows.add(List.of(Map.of("text", "🔔 Включить напоминания о корзине",
           "callback_data", "cart_reminders_on")));
     call("sendMessage", Map.of("chat_id", chatId,
-        "text", "👋 Добро пожаловать в Kiwi!\n\nВыбирайте аксессуары в каталоге и отправляйте заказ прямо из магазина.",
+        "text", "👋 Добро пожаловать в Kiwi!\n\n"
+            + "👜 Барсетки, часы и аксессуары\n"
+            + "🚚 Доставка по городу, в пункты OZON и WB\n\n"
+            + "Выберите товар и нажмите «Заказать» или соберите заказ в корзине. "
+            + "Оплату согласуем по телефону.\n\n👇 Открыть каталог",
         "reply_markup", Map.of("inline_keyboard", rows)));
   }
 
   public void sendCartReminder(long chatId, String text, String url, String photoFileId) {
     if (url == null || url.isBlank()) return;
     String cartUrl = url + (url.contains("?") ? "&" : "?") + "cart=1";
-    Map<String, Object> markup = Map.of("inline_keyboard", List.of(
-        List.of(Map.of("text", "🛒 Вернуться в корзину", "web_app", Map.of("url", cartUrl))),
-        List.of(Map.of("text", "🔕 Не напоминать о корзине", "callback_data", "cart_reminders_off"))));
-    if (photoFileId == null || photoFileId.isBlank())
-      call("sendMessage", Map.of("chat_id", chatId, "text", text, "reply_markup", markup));
-    else
-      call("sendPhoto", Map.of("chat_id", chatId, "photo", photoFileId,
-          "caption", text.length() <= 1024 ? text : text.substring(0, 1021) + "...",
-          "reply_markup", markup));
+    List<List<Map<String, Object>>> rows = new ArrayList<>();
+    rows.add(List.of(Map.of("text", "🛒 Вернуться в корзину", "web_app", Map.of("url", cartUrl))));
+    if (manager != null && manager.matches("@?[A-Za-z0-9_]{5,32}"))
+      rows.add(List.of(Map.of("text", "💬 Написать менеджеру",
+          "url", "https://t.me/" + manager.replaceFirst("^@", ""))));
+    rows.add(List.of(Map.of("text", "🔕 Не напоминать о корзине", "callback_data", "cart_reminders_off")));
+    Map<String, Object> markup = Map.of("inline_keyboard", rows);
+    var body = new LinkedHashMap<String, Object>();
+    body.put("chat_id", chatId);
+    body.put("reply_markup", markup);
+    if (Boolean.TRUE.equals(queueMode.get())) body.put("_cartReminder", true);
+    boolean photo = photoFileId != null && !photoFileId.isBlank() && text.length() <= 1024;
+    if (photo) body.put("photo", photoFileId);
+    body.put(photo ? "caption" : "text", text);
+    call(photo ? "sendPhoto" : "sendMessage", body);
   }
 
   public void answerCallback(String callbackId) {
@@ -223,8 +253,11 @@ public class TelegramBotClient {
             json.readValue(
                 (String) row[2],
                 new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+        // An order, opt-out or cart edit can arrive while a message is waiting for retry.
+        boolean reminder = Boolean.TRUE.equals(body.remove("_cartReminder"));
         try {
-          call(method, body);
+          if (!reminder || reminderStillValid(id, ((Number) body.get("chat_id")).longValue()))
+            call(method, body);
         } catch (RuntimeException ex) {
           if (!method.equals("editMessageText")) throw ex;
           body.remove("message_id");
@@ -243,6 +276,19 @@ public class TelegramBotClient {
       }
     }
     return !rows.isEmpty();
+  }
+
+  boolean reminderStillValid(long message, long chat) {
+    return Boolean.TRUE.equals(db.queryForObject("""
+        SELECT EXISTS (
+          SELECT 1 FROM users u JOIN carts c ON c.user_id=u.id
+          JOIN telegram_outgoing t ON t.id=?
+          WHERE u.telegram_id=? AND u.bot_write_allowed AND u.cart_reminders_enabled
+            AND c.reminder_sent_at=t.created_at
+            AND EXISTS (SELECT 1 FROM cart_items ci WHERE ci.user_id=u.id)
+            AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id=u.id AND o.created_at>=t.created_at)
+        )
+        """, Boolean.class, message, chat));
   }
 
   private JsonNode call(String method, Map<String, Object> body) {

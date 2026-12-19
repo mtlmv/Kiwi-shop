@@ -40,7 +40,7 @@ public class TelegramInitDataVerifier {
           throw new IllegalArgumentException("Duplicate initData field");
       }
       String hash = fields.remove("hash");
-      fields.remove("signature");
+      // Bot-token HMAC covers signature when present. Only hash is omitted.
       if (hash == null || !hash.matches("[0-9a-fA-F]{64}"))
         throw new IllegalArgumentException("Invalid hash");
       String check =
@@ -65,7 +65,8 @@ public class TelegramInitDataVerifier {
       return new TelegramUser(
           id,
           user.path("username").isMissingNode() ? null : user.path("username").asText(),
-          user.path("first_name").asText(""));
+          user.path("first_name").asText(""),
+          user.path("allows_write_to_pm").asBoolean(false));
     } catch (IllegalArgumentException ex) {
       throw ex;
     } catch (Exception ex) {
@@ -79,5 +80,5 @@ public class TelegramInitDataVerifier {
     return mac.doFinal(message);
   }
 
-  public record TelegramUser(long id, String username, String firstName) {}
+  public record TelegramUser(long id, String username, String firstName, boolean allowsWrite) {}
 }
