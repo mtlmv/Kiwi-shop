@@ -24,7 +24,7 @@ public class AuthController {
 
   public record LoginRequest(String initData) {}
 
-  public record LoginResponse(String token, long userId, String firstName, Instant expiresAt) {}
+  public record LoginResponse(String token, long userId, String firstName, String expiresAt) {}
 
   @PostMapping("/telegram")
   @Transactional
@@ -68,6 +68,6 @@ public class AuthController {
     } catch (java.security.NoSuchAlgorithmException ex) {
       throw new IllegalStateException(ex);
     }
-    return new LoginResponse(token, userId, user.firstName(), expiry);
+    return new LoginResponse(token, userId, user.firstName(), expiry.toString());
   }
 }

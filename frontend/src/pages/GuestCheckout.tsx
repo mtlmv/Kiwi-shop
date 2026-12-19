@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { authenticatedFetch, hasSession } from '../shared/telegram/auth';
 
@@ -21,59 +21,17 @@ export function GuestCheckout({ title, kind, blocked, items, total, image, produ
   const [deliveryDetails, setDeliveryDetails] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
-  const backdrop = useRef<HTMLDivElement>(null);
+
 
   useLayoutEffect(() => {
-    const element = backdrop.current!;
-    const content = element.querySelector<HTMLElement>('.checkout-content')!;
+    // Use normal document scrolling like catalog search, including inside Telegram on iOS.
     const root = document.documentElement;
-    const body = document.body;
     const savedY = window.scrollY;
-    const lockedByProduct = body.style.position === 'fixed';
-    if (!lockedByProduct) body.style.setProperty('--checkout-scroll', `-${savedY}px`);
     root.classList.add('checkout-open');
-    body.classList.add('checkout-open');
-    const viewport = window.visualViewport;
-    let frame = 0;
-
-    function fitForm() {
-      // Only the form scrolls. iOS can pan the visual viewport even with a locked document.
-      const height = element.clientHeight;
-      const visible = viewport?.height || height;
-      const top = Math.max(0, Math.min(viewport?.offsetTop ?? 0, height - visible));
-      element.style.paddingTop = `${top + 8}px`;
-      element.style.paddingBottom = `${Math.max(0, height - top - visible)}px`;
-      const field = document.activeElement;
-      if (!(field instanceof HTMLInputElement) || !content.contains(field)) return;
-      const bounds = content.getBoundingClientRect();
-      const input = field.getBoundingClientRect();
-      const bottom = input.bottom - bounds.bottom + 12;
-      const above = input.top - bounds.top - 12;
-      if (bottom > 0) content.scrollTop += bottom;
-      else if (above < 0) content.scrollTop += above;
-    }
-
-    function update() {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(fitForm);
-    }
-    fitForm();
-    element.addEventListener('focusin', update);
-    viewport?.addEventListener('resize', update);
-    viewport?.addEventListener('scroll', update);
-    window.addEventListener('resize', update);
+    window.scrollTo(0, 0);
     return () => {
-      cancelAnimationFrame(frame);
-      element.removeEventListener('focusin', update);
-      viewport?.removeEventListener('resize', update);
-      viewport?.removeEventListener('scroll', update);
-      window.removeEventListener('resize', update);
       root.classList.remove('checkout-open');
-      body.classList.remove('checkout-open');
-      if (!lockedByProduct) {
-        body.style.removeProperty('--checkout-scroll');
-        window.scrollTo(0, savedY);
-      }
+      window.scrollTo(0, savedY);
     };
   }, []);
 
@@ -113,7 +71,7 @@ export function GuestCheckout({ title, kind, blocked, items, total, image, produ
     }
   }
 
-  return createPortal(<div ref={backdrop} className="checkout-backdrop" onClick={onClose}>
+  return createPortal(<div className="checkout-backdrop" onClick={onClose}>
     <section className="checkout-sheet" role="dialog" aria-modal="true" aria-label={title} onClick={event => event.stopPropagation()}>
       <button className="checkout-close" type="button" onClick={onClose} aria-label="Закрыть">×</button>
       <h2>{title}</h2>

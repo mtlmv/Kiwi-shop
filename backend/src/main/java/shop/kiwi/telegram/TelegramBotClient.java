@@ -323,6 +323,8 @@ public class TelegramBotClient {
       if (method.equals("editMessageText")
           && ex.getResponseBodyAsString().contains("message is not modified"))
         return JsonNodeFactory.instance.objectNode();
+      org.slf4j.LoggerFactory.getLogger(getClass()).warn(
+          "Telegram rejected {} with HTTP {}", method, ex.getStatusCode().value());
       throw new IllegalStateException("Telegram API request failed");
     } catch (Exception ex) {
       // The exception may contain a URL with the token. Never propagate it.

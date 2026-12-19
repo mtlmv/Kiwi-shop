@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
       "kiwi.telegram.polling-enabled=false",
       "kiwi.s3.local-auto-setup=false",
       "kiwi.admin-id=0",
+      "kiwi.telegram.bot-token=123:test-only",
       "kiwi.telegram.mini-app-url=https://kiwi-mhk.ru",
       "kiwi.telegram.webhook-secret=dummy-inbox-secret"
     })
@@ -46,6 +47,32 @@ class TelegramInboxIntegrationTest {
     m.putObject("from").put("id", admin);
     m.put("text", text);
     return update;
+  }
+
+  @Test
+  void telegramStartAndLoginUseSameCart() throws Exception {
+    long chat = 9876543210L;
+    webhook.process(update(999123080, chat, "/start"));
+    String user = json.createObjectNode().put("id", chat).put("first_name", "Имя + тест")
+        .put("allows_write_to_pm", true).toString();
+    long now = java.time.Instant.now().getEpochSecond();
+    var utf = java.nio.charset.StandardCharsets.UTF_8;
+    var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+    mac.init(new javax.crypto.spec.SecretKeySpec("WebAppData".getBytes(utf), "HmacSHA256"));
+    byte[] key = mac.doFinal("123:test-only".getBytes(utf));
+    mac.init(new javax.crypto.spec.SecretKeySpec(key, "HmacSHA256"));
+    String check = "auth_date=" + now + "\nsignature=test\nuser=" + user;
+    String init = "user=" + java.net.URLEncoder.encode(user, utf) + "&auth_date=" + now
+        + "&signature=test&hash=" + java.util.HexFormat.of().formatHex(mac.doFinal(check.getBytes(utf)));
+    String response = api.perform(post("/api/v1/auth/telegram").contentType("application/json")
+        .content(json.createObjectNode().put("initData", init).toString()))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(utf);
+    var session = json.readTree(response);
+    assertTrue(java.time.Instant.parse(session.path("expiresAt").asText()).isAfter(java.time.Instant.now()));
+    assertEquals(db.queryForObject("SELECT id FROM users WHERE telegram_id=?", Long.class, chat),
+        session.path("userId").asLong());
+    api.perform(get("/api/v1/cart").header("Authorization", "Bearer " + session.path("token").asText()))
+        .andExpect(status().isOk());
   }
 
   @Test
