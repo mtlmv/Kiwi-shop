@@ -79,6 +79,49 @@ class OrderIntegrationTest {
   }
 
   @Test
+  void guestCheckoutReservesStockOnceAndNotifiesStaff() throws Exception {
+    admin();
+    long v = variant();
+    long product = db.queryForObject("SELECT product_id FROM product_variants WHERE id=?",
+        Long.class, v);
+    db.update("INSERT INTO product_images(product_id,storage_key,telegram_file_id) VALUES (?,?,?)",
+        product, "products/" + product + "/guest-large.jpg", "guest-photo-fixture");
+    UUID key = UUID.randomUUID();
+    String body = "{\"name\":\"Покупатель\",\"phone\":\"+7 999 123-45-67\","
+        + "\"items\":[{\"variantId\":" + v + ",\"quantity\":1}]}";
+    String first = api.perform(post("/api/v1/orders/guest")
+            .header("Idempotency-Key", key.toString())
+            .contentType("application/json").content(body))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    String second = api.perform(post("/api/v1/orders/guest")
+            .header("Idempotency-Key", key.toString())
+            .contentType("application/json").content(body))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    assertEquals(first, second);
+    assertEquals(1, stock(v, "reserved"));
+    assertEquals("+79991234567", db.queryForObject(
+        "SELECT guest_phone FROM orders WHERE idempotency_key=?", String.class, key));
+    assertEquals(1, db.queryForObject(
+        "SELECT count(*) FROM notification_outbox WHERE event_type='NEW_ORDER'"
+            + " AND order_id=(SELECT id FROM orders WHERE idempotency_key=?)", Integer.class, key));
+    assertEquals("guest-photo-fixture", db.queryForObject(
+        "SELECT payload->>'photo' FROM notification_outbox WHERE event_type='ORDER_PHOTO'"
+            + " AND order_id=(SELECT id FROM orders WHERE idempotency_key=?)", String.class, key));
+  }
+
+  @Test
+  void guestCheckoutRejectsInvalidContactWithoutReservingStock() throws Exception {
+    long v = variant();
+    api.perform(post("/api/v1/orders/guest")
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .contentType("application/json")
+            .content("{\"name\":\"A\",\"phone\":\"12\",\"items\":[{\"variantId\":"
+                + v + ",\"quantity\":1}]}"))
+        .andExpect(status().isBadRequest());
+    assertEquals(0, stock(v, "reserved"));
+  }
+
+  @Test
   void orderQueuesProductPhotoForStaff() {
     admin();
     long u = user(999000005), v = variant();

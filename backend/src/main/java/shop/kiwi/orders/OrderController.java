@@ -13,6 +13,15 @@ public class OrderController {
     this.orders = orders;
   }
 
+  public record GuestItem(long variantId, int quantity) {}
+  public record GuestOrder(String name, String phone, List<GuestItem> items) {}
+
+  @PostMapping("/guest")
+  public Map<String, Object> createGuest(
+      @RequestBody GuestOrder request, @RequestHeader("Idempotency-Key") UUID key) {
+    return orders.createGuest(request, key);
+  }
+
   @PostMapping
   public Map<String, Object> create(
       Authentication auth, @RequestHeader("Idempotency-Key") UUID key) {

@@ -40,5 +40,10 @@ public class RetentionCleanup {
         "DELETE FROM notification_outbox WHERE id IN (SELECT id FROM notification_outbox WHERE"
             + " (status='SENT' OR attempts>=5) AND created_at<now()-interval '30 days' LIMIT"
             + " 10000)");
+    db.update(
+        "UPDATE orders SET guest_name=NULL,guest_phone=NULL WHERE id IN (SELECT id FROM orders"
+            + " WHERE user_id IS NULL AND guest_phone IS NOT NULL AND status IN"
+            + " ('COMPLETED','CANCELLED','EXPIRED') AND created_at<now()-interval '12 months'"
+            + " LIMIT 10000)");
   }
 }

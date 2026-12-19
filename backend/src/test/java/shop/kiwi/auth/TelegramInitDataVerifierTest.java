@@ -32,6 +32,7 @@ class TelegramInitDataVerifierTest {
             + "&hash="
             + hash;
     assertEquals(123, verifier.verify(data).id());
+    assertEquals(123, verifier.verify(data + "&signature=telegram-ed25519-signature").id());
     assertThrows(
         IllegalArgumentException.class, () -> verifier.verify(data.replace("Kiwi", "Other")));
     assertThrows(

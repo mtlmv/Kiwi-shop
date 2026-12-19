@@ -85,6 +85,70 @@ public class OrderService {
             + " active",
         id,
         "Новая заявка " + id);
+    queueOrderPhotos(id);
+    db.update("DELETE FROM cart_items WHERE user_id=?", user);
+    return db.queryForMap("SELECT * FROM orders WHERE id=?", id);
+  }
+
+  @Transactional
+  public Map<String, Object> createGuest(OrderController.GuestOrder request, UUID key) {
+    if (request == null || request.name() == null || request.phone() == null
+        || request.items() == null || request.items().isEmpty() || request.items().size() > 100)
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    String name = request.name().trim();
+    String phone = request.phone().replaceAll("[\\s()\\-]", "");
+    if (name.length() < 2 || name.length() > 100 || name.chars().anyMatch(Character::isISOControl)
+        || !phone.matches("\\+?[0-9]{10,15}"))
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    Map<Long, Integer> quantities = new TreeMap<>();
+    for (var item : request.items()) {
+      if (item == null || item.variantId() <= 0 || item.quantity() < 1 || item.quantity() > 99
+          || quantities.putIfAbsent(item.variantId(), item.quantity()) != null)
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    }
+    var existing = db.queryForList(
+        "SELECT id,number,total FROM orders WHERE user_id IS NULL AND idempotency_key=?", key);
+    if (!existing.isEmpty()) return existing.getFirst();
+    String marks = String.join(",", Collections.nCopies(quantities.size(), "?"));
+    var items = db.queryForList(
+        "SELECT v.*,p.name,p.status FROM product_variants v JOIN products p ON p.id=v.product_id"
+            + " WHERE v.id IN (" + marks + ") ORDER BY v.id FOR UPDATE OF v",
+        quantities.keySet().toArray());
+    if (items.size() != quantities.size()) throw new ResponseStatusException(HttpStatus.CONFLICT);
+    long total = 0;
+    for (var item : items) {
+      int quantity = quantities.get(((Number) item.get("id")).longValue());
+      if (!Boolean.TRUE.equals(item.get("active")) || !"PUBLISHED".equals(item.get("status"))
+          || ((Number) item.get("on_hand")).intValue()
+              - ((Number) item.get("reserved")).intValue() < quantity)
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Insufficient stock");
+      total = Math.addExact(total,
+          Math.multiplyExact(((Number) item.get("price")).longValue(), quantity));
+    }
+    UUID id = UUID.randomUUID();
+    db.update("INSERT INTO orders(id,user_id,guest_name,guest_phone,total,idempotency_key,expires_at)"
+            + " VALUES (?,NULL,?,?,?,?,now()+make_interval(mins => ?))",
+        id, name, phone, total, key, Math.max(1, Math.min(1440, reservationMinutes)));
+    for (var item : items) {
+      long variant = ((Number) item.get("id")).longValue();
+      int quantity = quantities.get(variant);
+      inventory.reserve(variant, quantity);
+      db.update("INSERT INTO order_items(order_id,variant_id,name,sku,color,unit_price,quantity)"
+              + " VALUES (?,?,?,?,?,?,?)",
+          id, variant, item.get("name"), item.get("sku"), item.get("color"),
+          item.get("price"), quantity);
+      db.update("INSERT INTO stock_movements(variant_id,order_id,on_hand_delta,reserved_delta,reason)"
+              + " VALUES (?,?,0,?,'ORDER_RESERVE')", variant, id, quantity);
+    }
+    db.update("INSERT INTO order_events(order_id,to_status) VALUES (?,'NEW')", id);
+    db.update("INSERT INTO notification_outbox(order_id,event_type,recipient,payload) SELECT"
+            + " ?,'NEW_ORDER',telegram_id,jsonb_build_object('text',?::text) FROM staff WHERE active",
+        id, "Новая заявка " + id + "\nПокупатель: " + name + "\nТелефон: " + phone);
+    queueOrderPhotos(id);
+    return db.queryForMap("SELECT id,number,total FROM orders WHERE id=?", id);
+  }
+
+  private void queueOrderPhotos(UUID id) {
     db.update(
         "INSERT INTO notification_outbox(order_id,event_type,recipient,payload) "
             + "SELECT ?, 'ORDER_PHOTO', s.telegram_id, "
@@ -98,10 +162,7 @@ public class OrderService {
             + "AND (variant_id IS NULL OR variant_id=v.id) "
             + "ORDER BY (variant_id=v.id) DESC, position, id LIMIT 1) i ON true "
             + "CROSS JOIN staff s WHERE oi.order_id=? AND s.active",
-        id,
-        id);
-    db.update("DELETE FROM cart_items WHERE user_id=?", user);
-    return db.queryForMap("SELECT * FROM orders WHERE id=?", id);
+        id, id);
   }
 
   @Transactional

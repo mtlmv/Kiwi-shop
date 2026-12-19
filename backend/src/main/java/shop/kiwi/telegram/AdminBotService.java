@@ -24,6 +24,7 @@ public class AdminBotService {
   private final JdbcTemplate db;
   private final AdminPhotoService photos;
   private final AttributeBotService attributeBot;
+  private final shop.kiwi.catalog.AttributeService attributes;
   private final Map<Long, Deque<String>> history = new ConcurrentHashMap<>();
   private final Map<Long, String> current = new ConcurrentHashMap<>();
   // Savepoint around each admin action: a failed SQL statement (duplicate SKU, expired order, stock
@@ -40,10 +41,12 @@ public class AdminBotService {
       JdbcTemplate db,
       AdminPhotoService photos,
       AttributeBotService attributeBot,
+      shop.kiwi.catalog.AttributeService attributes,
       shop.kiwi.orders.OrderService orderService,
       org.springframework.transaction.PlatformTransactionManager manager) {
     this.orderService = orderService;
     this.attributeBot = attributeBot;
+    this.attributes = attributes;
     this.bot = bot;
     this.catalog = catalog;
     this.drafts = drafts;
@@ -299,8 +302,21 @@ public class AdminBotService {
     switch (draft.step()) {
       case "NEW_NAME" -> {
         data.put("name", text);
-        drafts.set(admin, "NEW_COLOR", data);
-        colorButtons(chat);
+        String selectedColor = data.path("attributes").path("color").asText("");
+        var color = attributes.definitions(data.path("categoryId").asLong()).stream()
+            .filter(definition -> definition.id().equals("color"))
+            .flatMap(definition -> definition.options().stream())
+            .filter(option -> option.id().equals(selectedColor))
+            .map(shop.kiwi.catalog.AttributeService.Option::name)
+            .findFirst();
+        if (color.isPresent()) {
+          data.put("color", color.get());
+          drafts.set(admin, "NEW_SKU", data);
+          prompt(chat, "Введите артикул.");
+        } else {
+          drafts.set(admin, "NEW_COLOR", data);
+          colorButtons(chat);
+        }
       }
       case "NEW_COLOR" -> {
         data.put("color", text);
@@ -580,7 +596,7 @@ public class AdminBotService {
   private void order(long chat, java.util.UUID id) {
     var row =
         db.queryForMap(
-            "SELECT o.*,u.telegram_id,u.username,u.first_name FROM orders o JOIN users u ON"
+            "SELECT o.*,u.telegram_id,u.username,u.first_name FROM orders o LEFT JOIN users u ON"
                 + " u.id=o.user_id WHERE o.id=?",
             id);
     StringBuilder text =
@@ -590,13 +606,17 @@ public class AdminBotService {
                 + " · "
                 + row.get("status")
                 + "\nПокупатель: "
-                + row.get("first_name")
-                + "\nTelegram ID: "
-                + row.get("telegram_id"));
-    String username = (String) row.get("username");
-    if (username != null && username.matches("[A-Za-z0-9_]{5,32}"))
-      text.append("\nКонтакт: https://t.me/").append(username);
-    else text.append("\nПокупатель без username. Прямая связь по ID зависит от настроек Telegram.");
+                + (row.get("user_id") == null ? row.get("guest_name") : row.get("first_name")));
+    if (row.get("user_id") == null) {
+      text.append("\nТелефон: ").append(
+          row.get("guest_phone") == null ? "контакт удалён" : row.get("guest_phone"));
+    } else {
+      text.append("\nTelegram ID: ").append(row.get("telegram_id"));
+      String username = (String) row.get("username");
+      if (username != null && username.matches("[A-Za-z0-9_]{5,32}"))
+        text.append("\nКонтакт: https://t.me/").append(username);
+      else text.append("\nПокупатель без username. Прямая связь по ID зависит от настроек Telegram.");
+    }
     for (var item :
         db.queryForList("SELECT * FROM order_items WHERE order_id=? ORDER BY variant_id", id))
       text.append("\n")

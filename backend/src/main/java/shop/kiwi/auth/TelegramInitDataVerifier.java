@@ -40,6 +40,7 @@ public class TelegramInitDataVerifier {
           throw new IllegalArgumentException("Duplicate initData field");
       }
       String hash = fields.remove("hash");
+      fields.remove("signature");
       if (hash == null || !hash.matches("[0-9a-fA-F]{64}"))
         throw new IllegalArgumentException("Invalid hash");
       String check =

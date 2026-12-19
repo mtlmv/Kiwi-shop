@@ -82,6 +82,20 @@ class TelegramInboxIntegrationTest {
   }
 
   @Test
+  void selectedCharacteristicColorIsNotAskedAgainAfterName() {
+    long admin = 999123005;
+    db.update("INSERT INTO staff(telegram_id,role,active) VALUES (?,'OWNER',true)", admin);
+    long category = db.queryForObject("SELECT id FROM categories WHERE slug='bags'", Long.class);
+    ObjectNode draft = drafts.empty();
+    draft.put("categoryId", category);
+    draft.putObject("attributes").put("color", "1");
+    drafts.set(admin, "NEW_NAME", draft);
+    webhook.process(update(999123005, admin, "Сумка"));
+    assertEquals("NEW_SKU", drafts.get(admin).step());
+    assertEquals("Черный", drafts.get(admin).data().path("color").asText());
+  }
+
+  @Test
   void invalidWebhookSecretRejectsBeforeInboxInsert() throws Exception {
     api.perform(
             post("/api/v1/telegram/webhook")

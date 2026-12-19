@@ -28,7 +28,8 @@ public class SecurityConfig {
                         "/error")
                     .permitAll()
                     .requestMatchers(
-                        HttpMethod.POST, "/api/v1/auth/telegram", "/api/v1/telegram/webhook")
+                        HttpMethod.POST, "/api/v1/auth/telegram", "/api/v1/telegram/webhook",
+                        "/api/v1/orders/guest")
                     .permitAll()
                     .anyRequest()
                     .authenticated())
