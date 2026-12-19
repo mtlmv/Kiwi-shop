@@ -38,6 +38,26 @@ public class AttributeService {
     return definitionCache.computeIfAbsent(category, key -> loadDefinitions(key));
   }
 
+  @org.springframework.transaction.annotation.Transactional
+  public void ensureOption(long category, String field, String label) {
+    if (label == null || label.isBlank() || label.length() > 100) return;
+    String raw = db.query(
+        "SELECT options::text FROM attribute_definitions WHERE category_id=? AND id=? FOR UPDATE",
+        rs -> rs.next() ? rs.getString(1) : null, category, field);
+    if (raw == null) return;
+    try {
+      List<Option> options = new ArrayList<>(json.readValue(raw, new TypeReference<List<Option>>() {}));
+      if (options.stream().anyMatch(option -> option.name().equalsIgnoreCase(label))) return;
+      int next = options.stream().mapToInt(option -> Integer.parseInt(option.id())).max().orElse(0) + 1;
+      options.add(new Option(Integer.toString(next), label));
+      db.update("UPDATE attribute_definitions SET options=?::jsonb WHERE category_id=? AND id=?",
+          json.writeValueAsString(options), category, field);
+      invalidate();
+    } catch (Exception ex) {
+      throw new IllegalStateException("Invalid attribute options", ex);
+    }
+  }
+
   private List<Definition> loadDefinitions(long category) {
     return db.query(
         "SELECT * FROM attribute_definitions WHERE category_id=? ORDER BY position",

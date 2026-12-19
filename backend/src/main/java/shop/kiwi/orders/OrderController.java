@@ -14,12 +14,21 @@ public class OrderController {
   }
 
   public record GuestItem(long variantId, int quantity) {}
-  public record GuestOrder(String name, String phone, List<GuestItem> items) {}
+  public record GuestOrder(String name, String phone, String kind, String delivery,
+      String deliveryDetails, List<GuestItem> items) {}
 
   @PostMapping("/guest")
   public Map<String, Object> createGuest(
-      @RequestBody GuestOrder request, @RequestHeader("Idempotency-Key") UUID key) {
-    return orders.createGuest(request, key);
+      @RequestBody GuestOrder request, @RequestHeader("Idempotency-Key") UUID key,
+      Authentication authentication) {
+    Long user = authentication != null && authentication.getPrincipal() instanceof Number number
+        ? number.longValue() : null;
+    return orders.createGuest(request, key, user);
+  }
+
+  @GetMapping("/guest/{key}")
+  public Map<String, Object> guestStatus(@PathVariable UUID key) {
+    return orders.guestStatus(key);
   }
 
   @PostMapping

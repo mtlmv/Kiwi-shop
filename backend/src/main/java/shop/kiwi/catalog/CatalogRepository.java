@@ -50,7 +50,7 @@ public class CatalogRepository {
     Object[] args = ids.toArray();
     Map<Long, List<ProductDto.VariantDto>> variants = new HashMap<>();
     db.query(
-        "SELECT id,product_id,sku,color,price,on_hand-reserved available FROM product_variants"
+        "SELECT id,product_id,sku,color,material,style,price,on_hand-reserved available FROM product_variants"
             + " WHERE active AND product_id IN ("
             + marks
             + ") ORDER BY id",
@@ -63,6 +63,8 @@ public class CatalogRepository {
                             r.getLong("id"),
                             r.getString("sku"),
                             r.getString("color"),
+                            r.getString("material"),
+                            r.getString("style"),
                             r.getLong("price"),
                             r.getInt("available"))),
         args);

@@ -96,6 +96,31 @@ class TelegramInboxIntegrationTest {
   }
 
   @Test
+  void newVariantKeepsItsOwnMaterialStylePriceAndStock() {
+    long admin = 999123006;
+    db.update("INSERT INTO staff(telegram_id,role,active) VALUES (?,'OWNER',true)", admin);
+    long category = db.queryForObject("SELECT id FROM categories WHERE slug='bags'", Long.class);
+    long product = db.queryForObject("INSERT INTO products(category_id,name,status)"
+        + " VALUES (?,'Variant fixture','PUBLISHED') RETURNING id", Long.class, category);
+    ObjectNode draft = drafts.empty();
+    draft.put("productId", product);
+    draft.put("sku", "variant-" + admin);
+    draft.put("color", "Зелёный тест");
+    draft.put("material", "Замша тест");
+    draft.put("style", "Вечерний тест");
+    draft.put("price", 12500);
+    drafts.set(admin, "ADD_VARIANT_STOCK", draft);
+    webhook.process(update(admin, admin, "3"));
+    var row = db.queryForMap("SELECT color,material,style,price,on_hand FROM product_variants"
+        + " WHERE sku=?", "variant-" + admin);
+    assertEquals("Зелёный тест", row.get("color"));
+    assertEquals("Замша тест", row.get("material"));
+    assertEquals("Вечерний тест", row.get("style"));
+    assertEquals(12500L, ((Number) row.get("price")).longValue());
+    assertEquals(3, ((Number) row.get("on_hand")).intValue());
+  }
+
+  @Test
   void invalidWebhookSecretRejectsBeforeInboxInsert() throws Exception {
     api.perform(
             post("/api/v1/telegram/webhook")

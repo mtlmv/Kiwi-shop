@@ -26,6 +26,6 @@ export function useCart() {
   }catch(ex){setError(ex instanceof Error?ex.message:'Не удалось изменить корзину');}
   finally{busy.current.delete(id);setPending(old=>({...old,[id]:false}));}
  }
- function clearGuest(){if(hasSession())return;cartRef.current={};setCart({});setRemoved({});localStorage.removeItem('kiwi-cart-guest');}
- return {cart,removed,change,clearGuest,pending,error};
+ function clearAfterOrder(){cartRef.current={};setCart({});setRemoved({});if(!hasSession())localStorage.removeItem('kiwi-cart-guest');}
+ return {cart,removed,change,clearAfterOrder,pending,error};
 }

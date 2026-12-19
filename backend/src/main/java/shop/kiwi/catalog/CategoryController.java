@@ -33,6 +33,20 @@ public class CategoryController {
                     .computeIfAbsent(r.getLong(1), k -> new LinkedHashMap<>())
                     .computeIfAbsent(r.getString(2), k -> new ArrayList<>())
                     .add(r.getString(3)));
+    db.query(
+        "SELECT DISTINCT p.category_id,d.id,o->>'id' FROM product_variants v"
+            + " JOIN products p ON p.id=v.product_id JOIN attribute_definitions d"
+            + " ON d.category_id=p.category_id AND d.id IN ('color','material','style')"
+            + " CROSS JOIN LATERAL jsonb_array_elements(d.options) o"
+            + " WHERE p.status='PUBLISHED' AND v.active AND ((d.id='color' AND"
+            + " v.color=o->>'name') OR (d.id='material' AND v.material=o->>'name')"
+            + " OR (d.id='style' AND v.style=o->>'name'))",
+        (org.springframework.jdbc.core.RowCallbackHandler)
+            r -> {
+              var values = available.computeIfAbsent(r.getLong(1), k -> new LinkedHashMap<>())
+                  .computeIfAbsent(r.getString(2), k -> new ArrayList<>());
+              if (!values.contains(r.getString(3))) values.add(r.getString(3));
+            });
     return db.query(
         "SELECT id,name FROM categories ORDER BY position",
         (rs, n) ->

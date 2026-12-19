@@ -78,6 +78,29 @@ class StoreIntegrationTest {
   }
 
   @Test
+  void materialOfAdditionalVariantIsAvailableInFilters() throws Exception {
+    long product = product("__variant_material", "1", "1");
+    long category = db.queryForObject("SELECT category_id FROM products WHERE id=?",
+        Long.class, product);
+    attributeService.ensureOption(category, "material", "Замша тест");
+    String option = attributeService.definitions(category).stream()
+        .filter(definition -> definition.id().equals("material"))
+        .flatMap(definition -> definition.options().stream())
+        .filter(value -> value.name().equals("Замша тест"))
+        .findFirst().orElseThrow().id();
+    db.update("INSERT INTO product_variants(product_id,sku,color,material,style,price,on_hand)"
+        + " VALUES (?,?,?,?,'Вечерний',12000,2)", product,
+        "variant-material-" + product, "Черный", "Замша тест");
+    String result = api.perform(get("/api/v1/products")
+            .param("query", "__variant_material").param("attr.material", option))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    assertTrue(result.contains("__variant_material"));
+    String categories = api.perform(get("/api/v1/categories"))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    assertTrue(categories.contains("Замша тест"));
+  }
+
+  @Test
   void filtersCombineOrAndAndReflectEdits() throws Exception {
     long a = product("__filter_A", "1", "1"),
         b = product("__filter_B", "3", "1"),

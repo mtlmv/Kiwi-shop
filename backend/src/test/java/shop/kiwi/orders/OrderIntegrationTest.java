@@ -88,6 +88,7 @@ class OrderIntegrationTest {
         product, "products/" + product + "/guest-large.jpg", "guest-photo-fixture");
     UUID key = UUID.randomUUID();
     String body = "{\"name\":\"Покупатель\",\"phone\":\"+7 999 123-45-67\","
+        + "\"kind\":\"QUICK\",\"delivery\":\"OZON\",\"deliveryDetails\":\"ПВЗ 123\","
         + "\"items\":[{\"variantId\":" + v + ",\"quantity\":1}]}";
     String first = api.perform(post("/api/v1/orders/guest")
             .header("Idempotency-Key", key.toString())
@@ -101,12 +102,21 @@ class OrderIntegrationTest {
     assertEquals(1, stock(v, "reserved"));
     assertEquals("+79991234567", db.queryForObject(
         "SELECT guest_phone FROM orders WHERE idempotency_key=?", String.class, key));
+    assertEquals("QUICK", db.queryForObject(
+        "SELECT kind FROM orders WHERE idempotency_key=?", String.class, key));
+    assertEquals("OZON", db.queryForObject(
+        "SELECT delivery FROM orders WHERE idempotency_key=?", String.class, key));
     assertEquals(1, db.queryForObject(
         "SELECT count(*) FROM notification_outbox WHERE event_type='NEW_ORDER'"
             + " AND order_id=(SELECT id FROM orders WHERE idempotency_key=?)", Integer.class, key));
     assertEquals("guest-photo-fixture", db.queryForObject(
         "SELECT payload->>'photo' FROM notification_outbox WHERE event_type='ORDER_PHOTO'"
             + " AND order_id=(SELECT id FROM orders WHERE idempotency_key=?)", String.class, key));
+    assertTrue(db.queryForObject("SELECT payload->>'text' FROM notification_outbox"
+        + " WHERE event_type='NEW_ORDER' AND order_id=(SELECT id FROM orders WHERE"
+        + " idempotency_key=?)", String.class, key).startsWith("СРОЧНЫЙ ЗАКАЗ"));
+    api.perform(get("/api/v1/orders/guest/" + key)).andExpect(status().isOk())
+        .andExpect(content().string(org.hamcrest.Matchers.containsString("\"kind\":\"QUICK\"")));
   }
 
   @Test
@@ -115,10 +125,31 @@ class OrderIntegrationTest {
     api.perform(post("/api/v1/orders/guest")
             .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType("application/json")
-            .content("{\"name\":\"A\",\"phone\":\"12\",\"items\":[{\"variantId\":"
+            .content("{\"name\":\"A\",\"phone\":\"12\",\"kind\":\"CART\","
+                + "\"delivery\":\"CITY\",\"deliveryDetails\":\"Москва\",\"items\":[{\"variantId\":"
                 + v + ",\"quantity\":1}]}"))
         .andExpect(status().isBadRequest());
     assertEquals(0, stock(v, "reserved"));
+  }
+
+  @Test
+  void authenticatedQuickOrderAppearsInCustomersOrders() throws Exception {
+    long user = user(999000006), v = variant();
+    String bearer = token(user, "a1");
+    UUID key = UUID.randomUUID();
+    api.perform(post("/api/v1/orders/guest")
+            .header("Authorization", "Bearer " + bearer)
+            .header("Idempotency-Key", key.toString())
+            .contentType("application/json")
+            .content("{\"name\":\"Клиент\",\"phone\":\"+79991234567\",\"kind\":\"QUICK\","
+                + "\"delivery\":\"WB\",\"deliveryDetails\":\"ПВЗ 45\",\"items\":[{\"variantId\":"
+                + v + ",\"quantity\":1}]}"))
+        .andExpect(status().isOk());
+    assertEquals(user, db.queryForObject("SELECT user_id FROM orders WHERE idempotency_key=?",
+        Long.class, key));
+    api.perform(get("/api/v1/orders").header("Authorization", "Bearer " + bearer))
+        .andExpect(status().isOk())
+        .andExpect(content().string(org.hamcrest.Matchers.containsString("\"kind\"")));
   }
 
   @Test

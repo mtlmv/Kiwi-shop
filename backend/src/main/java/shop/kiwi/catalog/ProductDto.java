@@ -45,5 +45,6 @@ public record ProductDto(
         Map.of());
   }
 
-  public record VariantDto(long id, String sku, String color, long price, int available) {}
+  public record VariantDto(long id, String sku, String color, String material, String style,
+      long price, int available) {}
 }

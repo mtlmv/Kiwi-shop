@@ -35,7 +35,8 @@ public class AdminCatalogService {
       List<Variant> variants,
       List<Image> images) {}
 
-  public record Variant(long id, String sku, String color, long price, int onHand, int reserved) {}
+  public record Variant(long id, String sku, String color, String material, String style,
+      long price, int onHand, int reserved) {}
 
   public record Image(long id, String fileId) {}
 
@@ -60,16 +61,18 @@ public class AdminCatalogService {
           if (!rs.next()) return null;
           List<Variant> variants =
               db.query(
-                  "SELECT id,sku,color,price,on_hand,reserved FROM product_variants WHERE"
+                  "SELECT id,sku,color,material,style,price,on_hand,reserved FROM product_variants WHERE"
                       + " product_id=? ORDER BY id",
                   (v, n) ->
                       new Variant(
                           v.getLong(1),
                           v.getString(2),
                           v.getString(3),
-                          v.getLong(4),
-                          v.getInt(5),
-                          v.getInt(6)),
+                          v.getString(4),
+                          v.getString(5),
+                          v.getLong(6),
+                          v.getInt(7),
+                          v.getInt(8)),
                   id);
           List<Image> images =
               db.query(
@@ -139,6 +142,8 @@ public class AdminCatalogService {
 
   @Transactional
   public void updateVariant(long variantId, String field, String value, long actor) {
+    if (value == null || value.length() > 100 && !field.equals("price") && !field.equals("stock"))
+      throw new IllegalArgumentException("Invalid variant value");
     switch (field) {
       case "price" -> {
         long price = Long.parseLong(value);
@@ -175,21 +180,28 @@ public class AdminCatalogService {
       case "color" ->
           db.update(
               "UPDATE product_variants SET color=?,version=version+1 WHERE id=?", value, variantId);
+      case "material", "style" ->
+          db.update("UPDATE product_variants SET " + field + "=?,version=version+1 WHERE id=?",
+              value.equals("-") ? "" : value, variantId);
       default -> throw new IllegalArgumentException("Unknown field");
     }
   }
 
   @Transactional
   public long addVariant(
-      long productId, String sku, String color, long price, int stock, long actor) {
+      long productId, String sku, String color, String material, String style,
+      long price, int stock, long actor) {
     Long id =
         db.queryForObject(
-            "INSERT INTO product_variants(product_id,sku,color,price,on_hand) VALUES (?,?,?,?,?)"
+            "INSERT INTO product_variants(product_id,sku,color,material,style,price,on_hand)"
+                + " VALUES (?,?,?,?,?,?,?)"
                 + " RETURNING id",
             Long.class,
             productId,
             sku,
             color,
+            material,
+            style,
             price,
             stock);
     if (stock > 0)

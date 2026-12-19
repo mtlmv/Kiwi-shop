@@ -62,9 +62,22 @@ public class CatalogController {
       args.add(category);
     }
     for (var e : filters) {
-      sql.append(" AND p.attributes->>? = ANY(string_to_array(?,','))");
-      args.add(e.getKey().substring(5));
-      args.add(e.getValue());
+      String field = e.getKey().substring(5);
+      if (Set.of("color", "material", "style").contains(field)) {
+        sql.append(" AND (p.attributes->>? = ANY(string_to_array(?,',')) OR EXISTS (SELECT 1"
+            + " FROM product_variants v JOIN attribute_definitions d ON d.category_id=p.category_id"
+            + " AND d.id=? CROSS JOIN LATERAL jsonb_array_elements(d.options) o WHERE"
+            + " v.product_id=p.id AND v.active AND v." + field + "=o->>'name'"
+            + " AND o->>'id'=ANY(string_to_array(?,','))))");
+        args.add(field);
+        args.add(e.getValue());
+        args.add(field);
+        args.add(e.getValue());
+      } else {
+        sql.append(" AND p.attributes->>? = ANY(string_to_array(?,','))");
+        args.add(field);
+        args.add(e.getValue());
+      }
     }
     String sort = params.getOrDefault("sort", "default");
     if (!Set.of("default", "asc", "desc").contains(sort))

@@ -179,10 +179,16 @@ public class AdminBotService {
         if (draft == null
             || !(draft.step().equals("ADD_VARIANT_COLOR") || draft.step().equals("NEW_COLOR")))
           throw new IllegalArgumentException();
+        if (parts[1].equals("custom")) {
+          drafts.set(admin, draft.step().equals("NEW_COLOR") ? "NEW_COLOR_TEXT" : "ADD_VARIANT_COLOR_TEXT",
+              draft.data());
+          prompt(chat, "Введите название цвета.");
+          return;
+        }
         draft.data().put("color", COLORS.get(Integer.parseInt(parts[1])));
         boolean creating = draft.step().equals("NEW_COLOR");
-        drafts.set(admin, creating ? "NEW_SKU" : "ADD_VARIANT_SKU", draft.data());
-        prompt(chat, creating ? "Введите артикул." : "Введите артикул нового варианта.");
+        drafts.set(admin, creating ? "NEW_SKU" : "ADD_VARIANT_MATERIAL", draft.data());
+        prompt(chat, creating ? "Введите артикул." : "Введите материал нового варианта (или - если нет).");
       }
       case "images" -> images(chat, Long.parseLong(parts[1]));
       case "addphoto" -> {
@@ -348,6 +354,8 @@ public class AdminBotService {
             "UPDATE products SET attributes=?::jsonb WHERE id=?",
             data.path("attributes").toString(),
             id);
+        db.update("UPDATE product_variants SET material=?,style=? WHERE product_id=?",
+            attributeLabel(data, "material"), attributeLabel(data, "style"), id);
         drafts.clear(admin);
         bot.sendMessage(
             chat,
@@ -376,17 +384,48 @@ public class AdminBotService {
         drafts.set(admin, "ADD_VARIANT_PRICE", data);
         prompt(chat, "Введите цену в рублях.");
       }
+      case "NEW_COLOR_TEXT" -> {
+        if (text.length() > 100) throw new IllegalArgumentException();
+        data.put("color", text);
+        drafts.set(admin, "NEW_SKU", data);
+        prompt(chat, "Введите артикул.");
+      }
+      case "ADD_VARIANT_COLOR_TEXT" -> {
+        if (text.length() > 100) throw new IllegalArgumentException();
+        data.put("color", text);
+        drafts.set(admin, "ADD_VARIANT_MATERIAL", data);
+        prompt(chat, "Введите материал нового варианта (или - если нет).");
+      }
+      case "ADD_VARIANT_MATERIAL" -> {
+        if (text.length() > 100) throw new IllegalArgumentException();
+        data.put("material", text.equals("-") ? "" : text);
+        drafts.set(admin, "ADD_VARIANT_STYLE", data);
+        prompt(chat, "Введите стиль нового варианта (или - если нет).");
+      }
+      case "ADD_VARIANT_STYLE" -> {
+        if (text.length() > 100) throw new IllegalArgumentException();
+        data.put("style", text.equals("-") ? "" : text);
+        drafts.set(admin, "ADD_VARIANT_SKU", data);
+        prompt(chat, "Введите артикул нового варианта.");
+      }
       case "ADD_VARIANT_PRICE" -> {
         data.put("price", price(text));
         drafts.set(admin, "ADD_VARIANT_STOCK", data);
         prompt(chat, "Введите количество на складе.");
       }
       case "ADD_VARIANT_STOCK" -> {
+        long category = db.queryForObject("SELECT category_id FROM products WHERE id=?",
+            Long.class, data.path("productId").asLong());
+        attributes.ensureOption(category, "color", data.path("color").asText());
+        attributes.ensureOption(category, "material", data.path("material").asText(""));
+        attributes.ensureOption(category, "style", data.path("style").asText(""));
         long id =
             catalog.addVariant(
                 data.path("productId").asLong(),
                 data.path("sku").asText(),
                 data.path("color").asText(),
+                data.path("material").asText(""),
+                data.path("style").asText(""),
                 data.path("price").asLong(),
                 stockValue(text),
                 admin);
@@ -409,6 +448,16 @@ public class AdminBotService {
     int n = Integer.parseInt(raw);
     if (n < 0 || n > 1000000) throw new IllegalArgumentException();
     return n;
+  }
+
+  private String attributeLabel(ObjectNode data, String field) {
+    String selected = data.path("attributes").path(field).asText("");
+    return attributes.definitions(data.path("categoryId").asLong()).stream()
+        .filter(definition -> definition.id().equals(field))
+        .flatMap(definition -> definition.options().stream())
+        .filter(option -> option.id().equals(selected))
+        .map(shop.kiwi.catalog.AttributeService.Option::name)
+        .findFirst().orElse("");
   }
 
   private void prompt(long chat, String text) {
@@ -435,6 +484,7 @@ public class AdminBotService {
   private void colorButtons(long chat) {
     List<List<TelegramBotClient.Button>> rows = new ArrayList<>();
     for (int i = 0; i < COLORS.size(); i++) rows.add(List.of(button(COLORS.get(i), "color:" + i)));
+    rows.add(List.of(button("Другой цвет", "color:custom")));
     bot.sendMessage(chat, "Выберите цвет.", rows);
   }
 
@@ -489,6 +539,8 @@ public class AdminBotService {
     for (AdminCatalogService.Variant v : p.variants())
       text.append("\n")
           .append(v.color())
+          .append(v.material().isBlank() ? "" : " · " + v.material())
+          .append(v.style().isBlank() ? "" : " · " + v.style())
           .append(" · ")
           .append(v.sku())
           .append(" · ")
@@ -510,7 +562,10 @@ public class AdminBotService {
     rows.add(
         List.of(button("Бренд", "field:" + id + ":brand"), button("Категория", "category:" + id)));
     for (AdminCatalogService.Variant v : p.variants())
-      rows.add(List.of(button(v.color() + " · цена / остаток", "variant:" + v.id())));
+      rows.add(List.of(button(v.color()
+          + (v.material().isBlank() ? "" : " · " + v.material())
+          + (v.style().isBlank() ? "" : " · " + v.style())
+          + " · цена / остаток", "variant:" + v.id())));
     rows.add(List.of(button("Фото", "images:" + id), button("Назад", "p:" + id)));
     bot.sendMessage(chat, "Что изменить?", rows);
   }
@@ -518,16 +573,18 @@ public class AdminBotService {
   private void variant(long chat, long id) {
     AdminCatalogService.Variant v =
         db.query(
-            "SELECT id,sku,color,price,on_hand,reserved FROM product_variants WHERE id=?",
+            "SELECT id,sku,color,material,style,price,on_hand,reserved FROM product_variants WHERE id=?",
             rs ->
                 rs.next()
                     ? new AdminCatalogService.Variant(
                         rs.getLong(1),
                         rs.getString(2),
                         rs.getString(3),
-                        rs.getLong(4),
-                        rs.getInt(5),
-                        rs.getInt(6))
+                        rs.getString(4),
+                        rs.getString(5),
+                        rs.getLong(6),
+                        rs.getInt(7),
+                        rs.getInt(8))
                     : null,
             id);
     if (v == null) return;
@@ -536,6 +593,8 @@ public class AdminBotService {
     bot.sendMessage(
         chat,
         v.color()
+            + (v.material().isBlank() ? "" : " · " + v.material())
+            + (v.style().isBlank() ? "" : " · " + v.style())
             + " · "
             + v.sku()
             + "\nЦена: "
@@ -548,6 +607,8 @@ public class AdminBotService {
             List.of(
                 button("Цена", "vf:" + id + ":price"), button("Остаток", "vf:" + id + ":stock")),
             List.of(button("Артикул", "vf:" + id + ":sku"), button("Цвет", "vf:" + id + ":color")),
+            List.of(button("Материал", "vf:" + id + ":material"),
+                button("Стиль", "vf:" + id + ":style")),
             List.of(button("Назад", "p:" + productId))));
   }
 
@@ -601,7 +662,8 @@ public class AdminBotService {
             id);
     StringBuilder text =
         new StringBuilder(
-            "K-"
+            ("QUICK".equals(row.get("kind")) ? "СРОЧНЫЙ ЗАКАЗ\n" : "Новый заказ\n")
+                + "K-"
                 + row.get("number")
                 + " · "
                 + row.get("status")
@@ -616,6 +678,8 @@ public class AdminBotService {
       if (username != null && username.matches("[A-Za-z0-9_]{5,32}"))
         text.append("\nКонтакт: https://t.me/").append(username);
       else text.append("\nПокупатель без username. Прямая связь по ID зависит от настроек Telegram.");
+      if (row.get("guest_phone") != null)
+        text.append("\nТелефон: ").append(row.get("guest_phone"));
     }
     for (var item :
         db.queryForList("SELECT * FROM order_items WHERE order_id=? ORDER BY variant_id", id))
@@ -623,13 +687,23 @@ public class AdminBotService {
           .append(item.get("name"))
           .append(" · ")
           .append(item.get("color"))
+          .append(((String) item.get("material")).isBlank() ? "" : " · " + item.get("material"))
+          .append(((String) item.get("style")).isBlank() ? "" : " · " + item.get("style"))
           .append(" · ")
           .append(item.get("quantity"))
           .append(" шт.");
-    text.append("\nИтого: ")
-        .append(((Number) row.get("total")).longValue() / 100)
-        .append(" ₽\nРезерв до: ")
-        .append(row.get("expires_at"));
+    text.append("\nИтого: ").append(((Number) row.get("total")).longValue() / 100)
+        .append(" ₽");
+    if (row.get("delivery") != null) {
+      String delivery = switch ((String) row.get("delivery")) {
+        case "CITY" -> "По городу";
+        case "OZON" -> "OZON";
+        default -> "WB";
+      };
+      text.append("\nДоставка: ").append(delivery);
+      if (row.get("delivery_details") != null)
+        text.append("\nАдрес / пункт: ").append(row.get("delivery_details"));
+    }
     List<List<TelegramBotClient.Button>> rows = new ArrayList<>();
     String status = (String) row.get("status");
     if (status.equals("NEW")) {

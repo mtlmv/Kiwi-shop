@@ -62,13 +62,15 @@ public class OrderService {
       int qty = ((Number) item.get("quantity")).intValue();
       inventory.reserve(variant, qty);
       db.update(
-          "INSERT INTO order_items(order_id,variant_id,name,sku,color,unit_price,quantity) VALUES"
-              + " (?,?,?,?,?,?,?)",
+          "INSERT INTO order_items(order_id,variant_id,name,sku,color,material,style,unit_price,quantity) VALUES"
+              + " (?,?,?,?,?,?,?,?,?)",
           id,
           variant,
           item.get("name"),
           item.get("sku"),
           item.get("color"),
+          item.get("material"),
+          item.get("style"),
           item.get("price"),
           qty);
       db.update(
@@ -84,31 +86,44 @@ public class OrderService {
             + " ?,'NEW_ORDER',telegram_id,jsonb_build_object('text',?::text) FROM staff WHERE"
             + " active",
         id,
-        "Новая заявка " + id);
+        "Новый заказ K-" + db.queryForObject("SELECT number FROM orders WHERE id=?", Long.class, id));
     queueOrderPhotos(id);
     db.update("DELETE FROM cart_items WHERE user_id=?", user);
     return db.queryForMap("SELECT * FROM orders WHERE id=?", id);
   }
 
   @Transactional
-  public Map<String, Object> createGuest(OrderController.GuestOrder request, UUID key) {
+  public Map<String, Object> createGuest(OrderController.GuestOrder request, UUID key, Long user) {
     if (request == null || request.name() == null || request.phone() == null
         || request.items() == null || request.items().isEmpty() || request.items().size() > 100)
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
     String name = request.name().trim();
     String phone = request.phone().replaceAll("[\\s()\\-]", "");
+    String kind = request.kind();
+    String delivery = request.delivery();
+    String details = request.deliveryDetails() == null ? "" : request.deliveryDetails().trim();
     if (name.length() < 2 || name.length() > 100 || name.chars().anyMatch(Character::isISOControl)
-        || !phone.matches("\\+?[0-9]{10,15}"))
+        || !phone.matches("\\+?[0-9]{10,15}")
+        || kind == null || !Set.of("CART", "QUICK").contains(kind)
+        || delivery == null || !Set.of("CITY", "OZON", "WB").contains(delivery)
+        || details.length() < 3 || details.length() > 300
+        || details.chars().anyMatch(Character::isISOControl))
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    var existing = db.queryForList(
+        "SELECT id,number,total FROM orders WHERE user_id IS NOT DISTINCT FROM ?"
+            + " AND idempotency_key=?", user, key);
+    if (!existing.isEmpty()) return existing.getFirst();
+    if (user != null) {
+      db.queryForObject("SELECT id FROM users WHERE id=? FOR UPDATE", Long.class, user);
+      if (!db.queryForList("SELECT id FROM orders WHERE user_id=? AND status='NEW'", user).isEmpty())
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "An active request already exists");
+    }
     Map<Long, Integer> quantities = new TreeMap<>();
     for (var item : request.items()) {
       if (item == null || item.variantId() <= 0 || item.quantity() < 1 || item.quantity() > 99
           || quantities.putIfAbsent(item.variantId(), item.quantity()) != null)
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
     }
-    var existing = db.queryForList(
-        "SELECT id,number,total FROM orders WHERE user_id IS NULL AND idempotency_key=?", key);
-    if (!existing.isEmpty()) return existing.getFirst();
     String marks = String.join(",", Collections.nCopies(quantities.size(), "?"));
     var items = db.queryForList(
         "SELECT v.*,p.name,p.status FROM product_variants v JOIN products p ON p.id=v.product_id"
@@ -126,26 +141,45 @@ public class OrderService {
           Math.multiplyExact(((Number) item.get("price")).longValue(), quantity));
     }
     UUID id = UUID.randomUUID();
-    db.update("INSERT INTO orders(id,user_id,guest_name,guest_phone,total,idempotency_key,expires_at)"
-            + " VALUES (?,NULL,?,?,?,?,now()+make_interval(mins => ?))",
-        id, name, phone, total, key, Math.max(1, Math.min(1440, reservationMinutes)));
+    db.update("INSERT INTO orders(id,user_id,guest_name,guest_phone,kind,delivery,"
+            + "delivery_details,total,idempotency_key,expires_at)"
+            + " VALUES (?,?,?,?,?,?,?,?,?,now()+make_interval(mins => ?))",
+        id, user, name, phone, kind, delivery, details, total, key,
+        Math.max(1, Math.min(1440, reservationMinutes)));
     for (var item : items) {
       long variant = ((Number) item.get("id")).longValue();
       int quantity = quantities.get(variant);
       inventory.reserve(variant, quantity);
-      db.update("INSERT INTO order_items(order_id,variant_id,name,sku,color,unit_price,quantity)"
-              + " VALUES (?,?,?,?,?,?,?)",
+      db.update("INSERT INTO order_items(order_id,variant_id,name,sku,color,material,style,unit_price,quantity)"
+              + " VALUES (?,?,?,?,?,?,?,?,?)",
           id, variant, item.get("name"), item.get("sku"), item.get("color"),
+          item.get("material"), item.get("style"),
           item.get("price"), quantity);
       db.update("INSERT INTO stock_movements(variant_id,order_id,on_hand_delta,reserved_delta,reason)"
               + " VALUES (?,?,0,?,'ORDER_RESERVE')", variant, id, quantity);
     }
     db.update("INSERT INTO order_events(order_id,to_status) VALUES (?,'NEW')", id);
+    long number = db.queryForObject("SELECT number FROM orders WHERE id=?", Long.class, id);
+    String deliveryLabel = switch (delivery) {
+      case "CITY" -> "По городу";
+      case "OZON" -> "OZON";
+      default -> "WB";
+    };
     db.update("INSERT INTO notification_outbox(order_id,event_type,recipient,payload) SELECT"
             + " ?,'NEW_ORDER',telegram_id,jsonb_build_object('text',?::text) FROM staff WHERE active",
-        id, "Новая заявка " + id + "\nПокупатель: " + name + "\nТелефон: " + phone);
+        id, (kind.equals("QUICK") ? "СРОЧНЫЙ ЗАКАЗ" : "Новый заказ") + " K-" + number
+            + "\nПокупатель: " + name + "\nТелефон: " + phone
+            + "\nДоставка: " + deliveryLabel + "\nАдрес / пункт: " + details);
     queueOrderPhotos(id);
+    if (user != null && kind.equals("CART")) db.update("DELETE FROM cart_items WHERE user_id=?", user);
     return db.queryForMap("SELECT id,number,total FROM orders WHERE id=?", id);
+  }
+
+  public Map<String, Object> guestStatus(UUID key) {
+    var rows = db.queryForList("SELECT number,status,total,kind,delivery FROM orders WHERE user_id IS NULL"
+        + " AND idempotency_key=?", key);
+    if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    return rows.getFirst();
   }
 
   private void queueOrderPhotos(UUID id) {
@@ -154,6 +188,8 @@ public class OrderService {
             + "SELECT ?, 'ORDER_PHOTO', s.telegram_id, "
             + "jsonb_build_object('photo', i.telegram_file_id, 'caption', "
             + "left('Заявка K-' || o.number || ' · ' || oi.name || ' · ' || oi.color "
+            + "|| CASE WHEN oi.material='' THEN '' ELSE ' · ' || oi.material END"
+            + "|| CASE WHEN oi.style='' THEN '' ELSE ' · ' || oi.style END"
             + "|| ' · ' || oi.quantity || ' шт.', 1024)) "
             + "FROM order_items oi JOIN orders o ON o.id=oi.order_id "
             + "JOIN product_variants v ON v.id=oi.variant_id "
@@ -256,7 +292,7 @@ public class OrderService {
 
   public List<Map<String, Object>> list(long user) {
     return db.queryForList(
-        "SELECT id,number,status,total,expires_at,created_at FROM orders WHERE user_id=? ORDER BY"
+        "SELECT id,number,status,total,kind,delivery FROM orders WHERE user_id=? ORDER BY"
             + " created_at DESC LIMIT 100",
         user);
   }
