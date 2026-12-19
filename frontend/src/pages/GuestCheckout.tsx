@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { authenticatedFetch, hasSession } from '../shared/telegram/auth';
 
@@ -22,28 +22,39 @@ export function GuestCheckout({ title, kind, items, total, image, productName, o
   const [error, setError] = useState('');
   const backdrop = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.body.classList.add('checkout-open');
     const viewport = window.visualViewport;
-    const layoutHeight = window.innerHeight;
+    const element = backdrop.current!;
     let frame = 0;
     const updateViewport = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const element = backdrop.current;
-        if (!element) return;
-        const visibleHeight = viewport?.height ?? window.innerHeight;
-        const keyboardInset = Math.max(0, layoutHeight - visibleHeight - (viewport?.offsetTop ?? 0));
-        element.style.setProperty('--checkout-keyboard-inset', `${keyboardInset}px`);
-        element.style.setProperty('--checkout-visible-height', `${visibleHeight}px`);
+        // Telegram can resize the entire WebView or only the visible area.
+        // Reserve only the space still covered inside the current backdrop.
+        const height = element.clientHeight;
+        const visible = viewport?.height || height;
+        const top = Math.max(0, Math.min(viewport?.offsetTop ?? 0, height - visible));
+        element.style.paddingTop = `${top + 8}px`;
+        element.style.paddingBottom = `${Math.max(0, height - top - visible)}px`;
+
+        const field = document.activeElement;
+        const sheet = element.querySelector<HTMLElement>('.checkout-sheet');
+        if (!sheet || !(field instanceof HTMLInputElement) || !sheet.contains(field)) return;
+        const bounds = sheet.getBoundingClientRect();
+        const input = field.getBoundingClientRect();
+        if (input.bottom > bounds.bottom - 12) sheet.scrollTop += input.bottom - bounds.bottom + 12;
+        else if (input.top < bounds.top + 12) sheet.scrollTop += input.top - bounds.top - 12;
       });
     };
     updateViewport();
+    element.addEventListener("focusin", updateViewport);
     viewport?.addEventListener('resize', updateViewport);
     viewport?.addEventListener('scroll', updateViewport);
     window.addEventListener('resize', updateViewport);
     return () => {
       cancelAnimationFrame(frame);
+      element.removeEventListener("focusin", updateViewport);
       viewport?.removeEventListener('resize', updateViewport);
       viewport?.removeEventListener('scroll', updateViewport);
       window.removeEventListener('resize', updateViewport);
