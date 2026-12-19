@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { authenticatedFetch, hasSession } from '../shared/telegram/auth';
 
 export type CheckoutItem = { variantId: number; quantity: number };
@@ -19,6 +20,42 @@ export function GuestCheckout({ title, kind, items, total, image, productName, o
   const [deliveryDetails, setDeliveryDetails] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const backdrop = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const body = document.body;
+    const previousStyle = body.style.cssText;
+    const alreadyLocked = body.style.position === 'fixed';
+    const scrollY = window.scrollY;
+    body.style.position = 'fixed';
+    body.style.top = `-${scrollY}px`;
+    body.style.width = '100%';
+    body.style.overflow = 'hidden';
+
+    const viewport = window.visualViewport;
+    let frame = 0;
+    const updateViewport = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const element = backdrop.current;
+        if (!element) return;
+        element.style.top = `${viewport?.offsetTop ?? 0}px`;
+        element.style.height = `${viewport?.height ?? window.innerHeight}px`;
+      });
+    };
+    updateViewport();
+    viewport?.addEventListener('resize', updateViewport);
+    viewport?.addEventListener('scroll', updateViewport);
+    window.addEventListener('resize', updateViewport);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport?.removeEventListener('resize', updateViewport);
+      viewport?.removeEventListener('scroll', updateViewport);
+      window.removeEventListener('resize', updateViewport);
+      body.style.cssText = previousStyle;
+      if (!alreadyLocked) window.scrollTo(0, scrollY);
+    };
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -55,7 +92,7 @@ export function GuestCheckout({ title, kind, items, total, image, productName, o
     }
   }
 
-  return <div className="checkout-backdrop" onClick={onClose}>
+  return createPortal(<div ref={backdrop} className="checkout-backdrop" onClick={onClose}>
     <section className="checkout-sheet" role="dialog" aria-modal="true" aria-label={title} onClick={event => event.stopPropagation()}>
       <button className="checkout-close" type="button" onClick={onClose} aria-label="Закрыть">×</button>
       <h2>{title}</h2>
@@ -82,5 +119,5 @@ export function GuestCheckout({ title, kind, items, total, image, productName, o
         <button className="hero-cta" type="submit" disabled={sending}>{sending ? 'Отправляем…' : 'Отправить заказ'}</button>
       </form>
     </section>
-  </div>;
+  </div>, document.body);
 }
