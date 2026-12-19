@@ -15,13 +15,13 @@ export function ProductSheet({children,onClose,name}:{children:(close:()=>void)=
   const oldBody=body.style.cssText,oldOverscroll=html.style.overscrollBehavior;
   body.style.position='fixed';body.style.top=`-${scrollY}px`;body.style.left='0';body.style.right='0';body.style.width='100%';body.style.overflow='hidden';html.style.overscrollBehavior='none';
   const app=window.Telegram?.WebApp,viewport=window.visualViewport;
-  const resize=()=>{const el=overlay.current;if(!el||document.querySelector('.checkout-backdrop'))return;const height=app?.viewportStableHeight||viewport?.height||window.innerHeight;el.style.height=`${height}px`;el.style.top=`${app?0:viewport?.offsetTop||0}px`;};
-  resize();viewport?.addEventListener('resize',resize);viewport?.addEventListener('scroll',resize);window.addEventListener('resize',resize);app?.onEvent?.('viewportChanged',resize);
-  const el=overlay.current;let x=0,y=0;
+  const el=overlay.current;
+  if(el){el.style.height=`${app?.viewportStableHeight||viewport?.height||window.innerHeight}px`;el.style.top=`${app?0:viewport?.offsetTop||0}px`;}
+  let x=0,y=0;
   const start=(e:TouchEvent)=>{if(e.touches.length===1){x=e.touches[0].clientX;y=e.touches[0].clientY;}};
   const move=(e:TouchEvent)=>{if(e.touches.length!==1)return;const dx=e.touches[0].clientX-x,dy=e.touches[0].clientY-y;if(Math.abs(dx)>Math.abs(dy))return;const target=e.target as HTMLElement;const scroll=target.closest('.product-scroll') as HTMLElement|null;if(!scroll||(dy>0&&scroll.scrollTop<=0)||(dy<0&&scroll.scrollTop+scroll.clientHeight>=scroll.scrollHeight-1))e.preventDefault();};
   el?.addEventListener('touchstart',start,{passive:true});el?.addEventListener('touchmove',move,{passive:false});
-  return()=>{el?.removeEventListener('touchstart',start);el?.removeEventListener('touchmove',move);viewport?.removeEventListener('resize',resize);viewport?.removeEventListener('scroll',resize);window.removeEventListener('resize',resize);app?.offEvent?.('viewportChanged',resize);body.style.cssText=oldBody;html.style.overscrollBehavior=oldOverscroll;window.scrollTo(0,scrollY);};
+  return()=>{el?.removeEventListener('touchstart',start);el?.removeEventListener('touchmove',move);body.style.cssText=oldBody;html.style.overscrollBehavior=oldOverscroll;window.scrollTo(0,scrollY);};
  },[]);
 
  useTelegramBack(true,20,()=>{if(!document.querySelector('.full-gallery'))close();});

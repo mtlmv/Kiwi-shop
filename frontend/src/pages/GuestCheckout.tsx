@@ -23,19 +23,19 @@ export function GuestCheckout({ title, kind, items, total, image, productName, o
   const backdrop = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const body = document.body;
-    const previousStyle = body.style.cssText;
-    body.style.overflow = 'hidden';
-
+    document.body.classList.add('checkout-open');
     const viewport = window.visualViewport;
+    const layoutHeight = window.innerHeight;
     let frame = 0;
     const updateViewport = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const element = backdrop.current;
         if (!element) return;
-        element.style.top = `${viewport?.offsetTop ?? 0}px`;
-        element.style.height = `${viewport?.height ?? window.innerHeight}px`;
+        const visibleHeight = viewport?.height ?? window.innerHeight;
+        const keyboardInset = Math.max(0, layoutHeight - visibleHeight - (viewport?.offsetTop ?? 0));
+        element.style.setProperty('--checkout-keyboard-inset', `${keyboardInset}px`);
+        element.style.setProperty('--checkout-visible-height', `${visibleHeight}px`);
       });
     };
     updateViewport();
@@ -47,7 +47,7 @@ export function GuestCheckout({ title, kind, items, total, image, productName, o
       viewport?.removeEventListener('resize', updateViewport);
       viewport?.removeEventListener('scroll', updateViewport);
       window.removeEventListener('resize', updateViewport);
-      body.style.cssText = previousStyle;
+      document.body.classList.remove('checkout-open');
     };
   }, []);
 
