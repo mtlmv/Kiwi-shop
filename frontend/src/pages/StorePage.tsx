@@ -29,10 +29,11 @@ export function StorePage({products:initialProducts}:{products:Product[]}) {
  const [viewed,setViewed]=useState<number[]>(()=>{try{return JSON.parse(localStorage.getItem('kiwi-viewed')||'[]');}catch{return [];}});
  function openProduct(id:number){if(import.meta.env.VITE_DEMO_MODE!=='true')void fetch(`/api/v1/products/${id}`).then(async r=>{if(r.ok){const p:Product=await r.json();setFresh(old=>({...old,[p.id]:p}));}});history.pushState({},'',`?item=${id}`);setSelected(id);setViewed(old=>{const next=[id,...old.filter(v=>v!==id)].slice(0,30);localStorage.setItem('kiwi-viewed',JSON.stringify(next));return next;});}
  useEffect(()=>{const back=()=>setSelected(Number(new URLSearchParams(location.search).get('item'))||null);window.addEventListener('popstate',back);return()=>window.removeEventListener('popstate',back);},[]);
- const [definitions,setDefinitions]=useState<{name:string;available:Record<string,string[]>;attributes:{id:string;name:string;options:{id:string;name:string}[]}[]}[]>([]);
+ const [definitions,setDefinitions]=useState<{name:string;available:Record<string,string[]>;attributes:{id:string;name:string;filterable:boolean;options:{id:string;name:string}[]}[]}[]>([]);
  const lastCatalogRequest=useRef('Все||0|9007199254740991|{}|0|default');
  const [filteredIds,setFilteredIds]=useState<number[]|null>(()=>initialProducts.map(p=>p.id));
- const attributes=definitions.length?Object.fromEntries(definitions.map(c=>[c.name,Object.fromEntries(c.attributes.map(a=>[a.name,a.options.filter(o=>(c.available[a.id]||[]).includes(o.id)).map(o=>o.name)]))])):demoAttributes;
+ const watchFilters = new Set(['Цвет', 'Материал корпуса', 'Материал ремешка', 'Тип застежки']);
+ const attributes=definitions.length?Object.fromEntries(definitions.map(c=>[c.name,Object.fromEntries(c.attributes.filter(a=>a.filterable && (c.name!=='Часы'||watchFilters.has(a.name))).map(a=>[a.name,a.options.filter(o=>(c.available[a.id]||[]).includes(o.id)).map(o=>o.name)]))])):demoAttributes;
  useEffect(()=>{if(import.meta.env.VITE_DEMO_MODE!=='true')void fetch('/api/v1/categories').then(r=>r.json()).then(setDefinitions).catch(()=>{});},[]);
  const [globalMax,setGlobalMax]=useState(0);
  useEffect(()=>{void fetch("/api/v1/products/bounds").then(r=>r.ok?r.json():null).then(v=>{if(v)setGlobalMax(v.max);}).catch(()=>{});},[]);

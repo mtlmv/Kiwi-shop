@@ -18,4 +18,62 @@
   border: 4px solid var(--white);
   border-bottom-width: 3px;
   border-radius: 11px 11px 0 0;
+  overflow: hidden;
+}
+
+/* Compact catalog card info with DropOpt-style Inter typography and muted brand above title. */
+.card .product-info {
+  padding: 6px 10px 8px;
+}
+.card .tag {
+  font-family: 'Inter', var(--font);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8e908a;
+  margin: 0 0 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card .product-title {
+  font-family: 'Inter', var(--font);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 0 0 6px;
+}
+.card .product-open {
+  min-height: 0;
+  line-height: 1.25;
+  display: block;
+}
+.card .product-bottom {
+  min-height: 28px;
+  gap: 6px;
+}
+.card .product-bottom .price {
+  font-family: 'Inter', var(--font);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.card .add {
+  width: 28px;
+  height: 28px;
+  color: var(--black);
+  -webkit-text-fill-color: var(--black);
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.card .add svg {
+  width: 15px;
+  height: 15px;
+}
+.card .add.is-added {
+  color: var(--white);
+  -webkit-text-fill-color: var(--white);
 }

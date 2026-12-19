@@ -5,9 +5,9 @@
 ## Запуск фронтенда с демонстрационным каталогом
 
 ```bash
-cd frontend
+cd /home/rustam-linux/kiwi-shop/frontend
 npm ci
-VITE_DEMO_MODE=true npm run dev
+npm run dev
 ```
 
 Без VITE_DEMO_MODE приложение обращается к API. Ошибка сервера не подменяется демонстрационными товарами.
@@ -17,9 +17,9 @@ VITE_DEMO_MODE=true npm run dev
 Скопируйте deploy/.env.example в deploy/.env и задайте пароль. Тот же пароль передайте Spring Boot через переменную окружения DB_PASSWORD. Spring Boot не загружает файлы .env автоматически. Скрипт backend/run-local.sh читает deploy/.env и передаёт DB_PASSWORD процессу Maven. Запускайте его из backend. Не выводите пароль в терминал и не добавляйте deploy/.env в Git.
 
 ```bash
-docker compose --env-file deploy/.env -f deploy/compose.yml up -d
-cd backend
-./run-local.sh
+cd /home/rustam-linux/kiwi-shop
+docker compose -f deploy/compose.yml --env-file deploy/.env up -d postgres rustfs
+./backend/run-local.sh
 ```
 
 Затем запустите npm run dev из frontend. Vite проксирует /api на localhost:8080. Миграции создают таблицы и категории. Товаров в рабочей БД изначально нет.
