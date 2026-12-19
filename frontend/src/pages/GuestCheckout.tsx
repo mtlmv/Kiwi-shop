@@ -25,11 +25,6 @@ export function GuestCheckout({ title, kind, items, total, image, productName, o
   useEffect(() => {
     const body = document.body;
     const previousStyle = body.style.cssText;
-    const alreadyLocked = body.style.position === 'fixed';
-    const scrollY = window.scrollY;
-    body.style.position = 'fixed';
-    body.style.top = `-${scrollY}px`;
-    body.style.width = '100%';
     body.style.overflow = 'hidden';
 
     const viewport = window.visualViewport;
@@ -53,7 +48,6 @@ export function GuestCheckout({ title, kind, items, total, image, productName, o
       viewport?.removeEventListener('scroll', updateViewport);
       window.removeEventListener('resize', updateViewport);
       body.style.cssText = previousStyle;
-      if (!alreadyLocked) window.scrollTo(0, scrollY);
     };
   }, []);
 

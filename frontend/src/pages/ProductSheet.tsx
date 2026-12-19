@@ -15,7 +15,7 @@ export function ProductSheet({children,onClose,name}:{children:(close:()=>void)=
   const oldBody=body.style.cssText,oldOverscroll=html.style.overscrollBehavior;
   body.style.position='fixed';body.style.top=`-${scrollY}px`;body.style.left='0';body.style.right='0';body.style.width='100%';body.style.overflow='hidden';html.style.overscrollBehavior='none';
   const app=window.Telegram?.WebApp,viewport=window.visualViewport;
-  const resize=()=>{const el=overlay.current;if(!el)return;const height=app?.viewportStableHeight||viewport?.height||window.innerHeight;el.style.height=`${height}px`;el.style.top=`${app?0:viewport?.offsetTop||0}px`;};
+  const resize=()=>{const el=overlay.current;if(!el||document.querySelector('.checkout-backdrop'))return;const height=app?.viewportStableHeight||viewport?.height||window.innerHeight;el.style.height=`${height}px`;el.style.top=`${app?0:viewport?.offsetTop||0}px`;};
   resize();viewport?.addEventListener('resize',resize);viewport?.addEventListener('scroll',resize);window.addEventListener('resize',resize);app?.onEvent?.('viewportChanged',resize);
   const el=overlay.current;let x=0,y=0;
   const start=(e:TouchEvent)=>{if(e.touches.length===1){x=e.touches[0].clientX;y=e.touches[0].clientY;}};
